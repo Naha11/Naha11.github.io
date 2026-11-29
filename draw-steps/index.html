@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#15161a">
+<meta name="description" content="Загрузи картинку и рисуй её по шагам: контур, покраска по цветам, рисование по камере">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Рисуй по шагам</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="stage"></canvas>
+
+<header id="top">
+  <div class="brand"><img src="icon-192.png" alt=""><span>Рисуй по шагам</span></div>
+  <div class="seg" id="modes">
+    <button data-mode="contour" class="on">Контур</button>
+    <button data-mode="colors">Покраска</button>
+  </div>
+  <button id="open" class="primary">Открыть</button>
+</header>
+
+<div id="camtop" class="camtop">
+  <button id="camExit" class="icon" aria-label="Выйти из камеры"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <label class="alpha">Линии<input type="range" id="camAlpha" min="10" max="100" value="75"></label>
+  <button id="camLock" class="icon" aria-label="Закрепить"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path id="lockArc" d="M8 11V8a4 4 0 0 1 8 0"/></svg></button>
+  <button id="camTorch" class="icon hidden" aria-label="Фонарик"><svg viewBox="0 0 24 24"><path d="M9 2h6l-1 6h-4zM10 8h4v6l-1 8h-2l-1-8z"/></svg></button>
+</div>
+
+<div id="empty">
+  <div class="drop">
+    <svg class="ill" viewBox="0 0 64 64"><rect x="6" y="10" width="52" height="44" rx="8"/><path d="M14 44l12-14 9 10 6-6 9 10"/><circle cx="44" cy="22" r="4"/></svg>
+    <b>Выбери картинку</b>
+    <span>Сохранённую с Пинтереста или любую другую<br>JPG, PNG, WEBP</span>
+    <button class="primary big" id="open2">Выбрать фото</button>
+    <button class="ghost hidden" id="install">Установить на телефон</button>
+    <small id="iosHint" class="hidden">На iPhone: Поделиться → На экран «Домой»</small>
+  </div>
+</div>
+
+<div id="badge" class="badge hidden">Оригинал</div>
+<div id="busy" class="badge busy hidden"><i class="spin"></i>Обработка…</div>
+<div id="toast" class="toast hidden"></div>
+
+<div id="camtip" class="camtip hidden">
+  <div class="card">
+    <b>Рисование по камере</b>
+    <ol>
+      <li>Поставь телефон над листом на подставку, стакан или стопку книг. Камера смотрит на бумагу</li>
+      <li>Двигай и масштабируй рисунок пальцами, двумя пальцами можно повернуть</li>
+      <li>Нажми замок, чтобы рисунок не съезжал</li>
+      <li>Смотри на экран и обводи линии карандашом</li>
+    </ol>
+    <button id="camtipOk" class="primary wide">Понятно</button>
+  </div>
+</div>
+
+<section id="sheet">
+  <button id="grip" class="grip" aria-label="Свернуть или развернуть"><i></i></button>
+  <div class="stepbar">
+    <button id="prev" class="nav" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <div class="stepinfo"><small id="stepno"></small><b id="title">Открой картинку</b></div>
+    <button id="next" class="nav" aria-label="Вперёд"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  </div>
+  <div id="dots" class="dots"></div>
+  <div id="chip" class="chip hidden"><i id="chipColor"></i><div><b id="chipHex" title="Скопировать"></b><span id="chipPct"></span></div></div>
+  <p id="hint" class="hint">Загрузи картинку, и приложение разложит её на шаги: сначала контур, потом покраска по цветам</p>
+  <div class="quick">
+    <button id="camera" class="primary cambtn"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Рисовать по камере</button>
+    <button id="moreBtn">Настройки</button>
+  </div>
+  <div class="more">
+    <div id="contourBox" class="group">
+      <label>Детализация контура <output id="detailV">50</output></label>
+      <input type="range" id="detail" min="0" max="100" value="50">
+      <small>Меньше — только главные линии, больше — мелкие детали</small>
+    </div>
+    <div id="colorsBox" class="group hidden">
+      <label>Количество цветов <output id="kV">8</output></label>
+      <input type="range" id="k" min="4" max="16" value="8">
+      <div id="palette" class="palette"></div>
+    </div>
+    <div class="group">
+      <label>Подложка оригинала <output id="underV">0%</output></label>
+      <input type="range" id="under" min="0" max="100" value="0">
+    </div>
+    <div class="group">
+      <div class="row">
+        <label class="switch"><input type="checkbox" id="grid"><span></span>Сетка</label>
+        <label class="right">клетка <output id="cellV">50</output> px</label>
+      </div>
+      <input type="range" id="cell" min="10" max="300" step="5" value="50">
+    </div>
+    <div class="buttons">
+      <button id="compare">Оригинал</button>
+      <button id="fit">Вписать</button>
+      <button id="save">Сохранить шаг</button>
+      <button id="saveAll">Все шаги .zip</button>
+    </div>
+  </div>
+</section>
+
+<input type="file" id="file" accept="image/*" hidden>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

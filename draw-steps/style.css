@@ -20,6 +20,7 @@ button:active { transform: scale(0.97); }
 button:disabled { opacity: 0.4; pointer-events: none; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #1b120c; font-weight: 600; }
 button.ghost { background: transparent; }
+a.ghost { color: #ffb08f; text-decoration: none; border: 1px solid #363841; border-radius: 10px; padding: 9px 14px; }
 button.wide { width: 100%; }
 button.big { padding: 13px 26px; font-size: 16px; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

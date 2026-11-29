@@ -3,6 +3,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var stage = $('stage'), ctx = stage.getContext('2d'), video = $('cam'), sheet = $('sheet');
   var MAX = 1000;
+  var APP = window.AndroidApp || null;
   var S = {
     w: 0, h: 0, rgba: null, orig: null, name: 'картинка', mode: 'contour', step: { contour: 0, colors: 0 },
     contour: null, pal: null, layer: document.createElement('canvas'), layerOpaque: false,
@@ -305,6 +306,16 @@
   }
 
   function deliver(blob, name) {
+    if (APP) {
+      return new Promise(function (res) {
+        var r = new FileReader();
+        r.onload = function () {
+          var dir = APP.save(String(r.result).split(',')[1], name, blob.type || 'application/octet-stream');
+          res(dir ? 'Сохранено в ' + dir : 'Не получилось сохранить');
+        };
+        r.readAsDataURL(blob);
+      });
+    }
     var file;
     try { file = new File([blob], name, { type: blob.type }); } catch (e) { file = null; }
     var mobile = matchMedia('(pointer: coarse)').matches;
@@ -329,7 +340,7 @@
   function saveStep() {
     if (!count(S.mode)) return;
     var i = S.step[S.mode], name = fileName(S.mode, i);
-    toBlob(composed(S.mode, i)).then(function (b) { return deliver(b, name); }).then(function () { toast('Сохранено'); });
+    toBlob(composed(S.mode, i)).then(function (b) { return deliver(b, name); }).then(function (msg) { toast(msg || 'Сохранено', 3000); });
   }
 
   var CRC = (function () {
@@ -376,7 +387,7 @@
       }
     });
     Promise.all(jobs).then(function (files) {
-      return deliver(zip(files), S.name + '_шаги.zip').then(function () { toast('Готово: ' + files.length + ' файлов'); });
+      return deliver(zip(files), S.name + '_шаги.zip').then(function (msg) { toast(msg || 'Готово: ' + files.length + ' файлов', 3000); });
     });
   }
 
@@ -391,12 +402,9 @@
     if (!S.w) { toast('Сначала выбери картинку'); return; }
     if (!window.isSecureContext) { toast('Камера работает только по https'); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Этот браузер не даёт доступ к камере'); return; }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
-      .then(function (stream) {
-        S.stream = stream;
-        video.srcObject = stream;
-        var p = video.play();
-        if (p && p.catch) p.catch(function () {});
+    openStream()
+      .then(function () {
+        var stream = S.stream;
         S.camera = true;
         S.locked = false;
         lockUi();
@@ -410,14 +418,29 @@
       })
       .catch(function (e) {
         var denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
-        toast(denied ? 'Нет доступа к камере. Разреши камеру для этого сайта в настройках браузера' : 'Не удалось включить камеру', 4500);
+        toast(denied ? (APP ? 'Нет доступа к камере. Разреши камеру в настройках приложения' : 'Нет доступа к камере. Разреши камеру для этого сайта в настройках браузера') : 'Не удалось включить камеру', 4500);
       });
   }
 
-  function stopCamera() {
+  function openStream() {
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then(function (stream) {
+        S.stream = stream;
+        video.srcObject = stream;
+        var p = video.play();
+        if (p && p.catch) p.catch(function () {});
+      });
+  }
+
+  function closeStream() {
     if (S.stream) S.stream.getTracks().forEach(function (t) { t.stop(); });
     S.stream = null;
     video.srcObject = null;
+  }
+
+  function stopCamera() {
+    closeStream();
+    if (APP) APP.camera(false);
     S.camera = false;
     S.torch = false;
     $('camTorch').classList.remove('on');
@@ -427,6 +450,7 @@
   }
 
   function keepAwake() {
+    if (APP && S.camera) APP.camera(true);
     if (!('wakeLock' in navigator) || !S.camera) return;
     navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }).catch(function () {});
   }
@@ -540,7 +564,11 @@
   };
   $('camtipOk').onclick = function () { $('camtip').classList.add('hidden'); store('camtip', '1'); };
 
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.camera) keepAwake(); });
+  document.addEventListener('visibilitychange', function () {
+    if (!S.camera) return;
+    if (document.hidden) { closeStream(); return; }
+    openStream().then(keepAwake).catch(function () { stopCamera(); });
+  });
   document.addEventListener('keydown', function (e) {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
     if (e.key === 'ArrowLeft') { goto(S.step[S.mode] - 1); e.preventDefault(); }
@@ -567,6 +595,7 @@
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvt = e; $('install').classList.remove('hidden'); });
   $('install').onclick = function () { if (installEvt) { installEvt.prompt(); installEvt = null; this.classList.add('hidden'); } };
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) $('iosHint').classList.remove('hidden');
+  if (!APP && /Android/i.test(navigator.userAgent)) $('apk').classList.remove('hidden');
 
   [['detail', 'detailV'], ['k', 'kV'], ['cell', 'cellV'], ['camAlpha', null]].forEach(function (p) {
     var v = store(p[0]);
@@ -579,7 +608,18 @@
   S.camAlpha = $('camAlpha').value / 100;
 
   window.addEventListener('resize', resize);
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
-  window.DrawSteps = { S: S, setImage: setImage, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed };
+  if (!APP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  function back() {
+    if (!$('camtip').classList.contains('hidden')) { $('camtip').classList.add('hidden'); return true; }
+    if (S.camera) { stopCamera(); return true; }
+    if (S.w && innerWidth < 900 && !sheet.classList.contains('collapsed')) { setSheet(true); return true; }
+    return false;
+  }
+  function openShared(url) {
+    fetch(url).then(function (r) { if (!r.ok) throw new Error(); return r.blob(); })
+      .then(function (b) { readFile(new File([b], 'картинка', { type: b.type || 'image/jpeg' })); })
+      .catch(function () { toast('Не получилось открыть картинку'); });
+  }
+  window.DrawSteps = { S: S, setImage: setImage, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed, back: back, openShared: openShared };
   resize();
 })();

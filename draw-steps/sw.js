@@ -1,4 +1,4 @@
-var CACHE = 'draw-steps-v2';
+var CACHE = 'draw-steps-v3';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'worker.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

@@ -79,13 +79,16 @@
   </div>
   <div class="more">
     <div id="contourBox" class="group">
-      <label>Детализация контура <output id="detailV">50</output></label>
-      <input type="range" id="detail" min="0" max="100" value="50">
+      <label>Детализация контура <output id="detailV">70</output></label>
+      <input type="range" id="detail" min="0" max="100" value="70">
       <small>Меньше — только главные линии, больше — мелкие детали</small>
     </div>
     <div id="colorsBox" class="group hidden">
-      <label>Количество цветов <output id="kV">8</output></label>
-      <input type="range" id="k" min="4" max="16" value="8">
+      <label>Количество цветов <output id="kV">16</output></label>
+      <input type="range" id="k" min="4" max="32" value="16">
+      <label>Упрощение <output id="simpV">0</output></label>
+      <input type="range" id="simp" min="0" max="100" value="0">
+      <small>0 — как в оригинале, больше — крупнее и проще области</small>
       <div id="palette" class="palette"></div>
     </div>
     <div class="group">

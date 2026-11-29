@@ -602,11 +602,12 @@ var Colors = (function () {
     return out;
   }
 
-  function build(rgba, w, h, k, progress) {
+  function build(rgba, w, h, k, simplify, progress) {
     var n = w * h, scale = Math.max(w, h) / 1000, rgb = Core.rgbFromRgba(rgba, n), i, j, c;
-    var smooth = Core.dtFilter(rgb, w, h, 9 * scale, 0.18, 3);
+    var t = Math.pow(Math.max(0, Math.min(1, (simplify || 0) / 100)), 1.5);
+    var smooth = Core.dtFilter(rgb, w, h, (2.5 + 9 * t) * scale, 0.08 + 0.12 * t, 2 + Math.round(t));
     if (progress) progress(0.25);
-    var lab = Core.labImage(smooth, n), rand = rng(7), m = Math.min(n, 30000), sample = new Float32Array(m * 3);
+    var lab = Core.labImage(smooth, n), rand = rng(7), m = Math.min(n, 60000), sample = new Float32Array(m * 3);
     for (i = 0; i < m; i++) { var p = Math.floor(rand() * n); for (c = 0; c < 3; c++) sample[i * 3 + c] = lab[p * 3 + c]; }
     k = Math.max(1, Math.min(k, m));
     var centers = kmeans(sample, m, k, rand), labels = new Uint8Array(n);
@@ -620,8 +621,8 @@ var Colors = (function () {
       labels[i] = bi;
     }
     if (progress) progress(0.5);
-    labels = modeFilter(labels, w, h, k, Math.max(3, Math.round(11 * scale)) | 1);
-    labels = removeSpecks(labels, w, h, Math.max(30, Math.floor(n * 0.0007)));
+    labels = modeFilter(labels, w, h, k, Math.max(3, Math.round((3 + 12 * t) * scale)) | 1);
+    labels = removeSpecks(labels, w, h, Math.max(6, Math.floor(n * (0.00003 + 0.0012 * t))));
     if (progress) progress(0.75);
     var hist = new Uint32Array(k * 4 * 256), counts = new Uint32Array(k);
     for (i = 0; i < n; i++) {
@@ -656,7 +657,7 @@ var Colors = (function () {
       g.forEach(function (s, i) { if (marks[i]) s.name = name + ' (' + marks[i] + ')'; });
     });
     for (i = 0; i < n; i++) labels[i] = remap[labels[i]];
-    return { labels: labels, swatches: swatches, border: borders(labels, w, h), numbers: numbers(labels, w, h, swatches.length) };
+    return { labels: labels, swatches: swatches, border: borders(labels, w, h), numbers: numbers(labels, w, h, swatches.length), keep: Math.max(0, 1 - (simplify || 0) / 50) };
   }
 
   function stepCount(pal) { return pal.swatches.length + 2; }
@@ -672,14 +673,21 @@ var Colors = (function () {
     return [name.charAt(0).toUpperCase() + name.slice(1), tip];
   }
 
-  function render(pal, w, h, step) {
+  function render(pal, w, h, step, rgba) {
     var n = w * h, out = new Uint8ClampedArray(n * 4), labels = pal.labels, border = pal.border, sw = pal.swatches;
-    var last = stepCount(pal) - 1, i, p, col;
+    var last = stepCount(pal) - 1, i, p, col, keep = rgba ? pal.keep : 0, px = [0, 0, 0];
+    function color(i) {
+      var c = sw[labels[i]].rgb;
+      if (!keep) return c;
+      var q = i * 4;
+      px[0] = c[0] + keep * (rgba[q] - c[0]); px[1] = c[1] + keep * (rgba[q + 1] - c[1]); px[2] = c[2] + keep * (rgba[q + 2] - c[2]);
+      return px;
+    }
     if (step === last || step === 0) {
       for (i = 0; i < n; i++) {
         p = i * 4;
         if (step === 0) { var v = border[i] ? 150 : 255; out[p] = v; out[p + 1] = v; out[p + 2] = v; }
-        else { col = sw[labels[i]].rgb; out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
+        else { col = color(i); out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
         out[p + 3] = 255;
       }
       return out;
@@ -689,7 +697,7 @@ var Colors = (function () {
     var ring = Core.dilateBox(mask, w, h, 5), cc = sw[cur].rgb;
     var lum = 0.299 * cc[0] + 0.587 * cc[1] + 0.114 * cc[2], edge = lum > 110 ? 40 : 255;
     for (i = 0; i < n; i++) {
-      p = i * 4; col = sw[labels[i]].rgb;
+      p = i * 4; col = color(i);
       if (mask[i]) { out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
       else if (ring[i]) { out[p] = edge; out[p + 1] = edge; out[p + 2] = edge; }
       else {

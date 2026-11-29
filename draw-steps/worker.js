@@ -9,7 +9,7 @@ onmessage = function (e) {
       var renders = layers.map(function (_, i) { return Contour.render(layers, m.w, m.h, i); });
       postMessage({ type: 'contour', id: m.id, renders: renders }, renders.map(function (r) { return r.buffer; }));
     } else {
-      var pal = Colors.build(m.rgba, m.w, m.h, m.k);
+      var pal = Colors.build(m.rgba, m.w, m.h, m.k, m.simplify);
       postMessage({ type: 'colors', id: m.id, pal: pal }, [pal.labels.buffer, pal.border.buffer]);
     }
   } catch (err) {

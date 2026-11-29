@@ -2,7 +2,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var stage = $('stage'), ctx = stage.getContext('2d'), video = $('cam'), sheet = $('sheet');
-  var MAX = 1000;
+  var MAX = 1600;
   var APP = window.AndroidApp || null;
   var S = {
     w: 0, h: 0, rgba: null, orig: null, name: 'картинка', mode: 'contour', step: { contour: 0, colors: 0 },
@@ -158,7 +158,7 @@
     var id = ++S.ids[kind], wk = worker(kind), copy = S.rgba.slice();
     S.busy[kind] = true;
     busy();
-    wk.postMessage({ type: kind, id: id, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value }, [copy.buffer]);
+    wk.postMessage({ type: kind, id: id, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value }, [copy.buffer]);
   }
 
   function busy() {
@@ -191,7 +191,7 @@
     cv.width = S.w; cv.height = S.h;
     var c2 = cv.getContext('2d'), data;
     if (mode === 'contour') data = S.contour[i];
-    else data = Colors.render(S.pal, S.w, S.h, i);
+    else data = Colors.render(S.pal, S.w, S.h, i, S.rgba);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
     if (mode === 'colors' && i === 0) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
@@ -534,8 +534,9 @@
 
   var timers = {};
   function later(kind) { clearTimeout(timers[kind]); timers[kind] = setTimeout(function () { run(kind); }, 350); }
-  $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail', this.value); later('contour'); };
-  $('k').oninput = function () { $('kV').textContent = this.value; store('k', this.value); later('colors'); };
+  $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail2', this.value); later('contour'); };
+  $('k').oninput = function () { $('kV').textContent = this.value; store('k2', this.value); later('colors'); };
+  $('simp').oninput = function () { $('simpV').textContent = this.value; store('simp', this.value); later('colors'); };
   $('under').oninput = function () { S.under = this.value / 100; $('underV').textContent = this.value + '%'; draw(); };
   $('grid').onchange = function () { S.grid = this.checked; draw(); };
   $('cell').oninput = function () { S.cell = +this.value; $('cellV').textContent = this.value; store('cell', this.value); draw(); };
@@ -597,8 +598,8 @@
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) $('iosHint').classList.remove('hidden');
   if (!APP && /Android/i.test(navigator.userAgent)) $('apk').classList.remove('hidden');
 
-  [['detail', 'detailV'], ['k', 'kV'], ['cell', 'cellV'], ['camAlpha', null]].forEach(function (p) {
-    var v = store(p[0]);
+  [['detail', 'detailV', 'detail2'], ['k', 'kV', 'k2'], ['simp', 'simpV', 'simp'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
+    var v = store(p[2]);
     if (v === null || v === undefined) return;
     $(p[0]).value = v;
     setRange($(p[0]));

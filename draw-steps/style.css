@@ -106,7 +106,8 @@ body.camera .quick, body.camera .hint { display: none; }
 .group { padding: 10px 0; border-top: 1px solid var(--line); }
 .group label { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
 .group output { color: var(--text); }
-.group small { color: var(--muted); font-size: 12px; }
+.group small { display: block; color: var(--muted); font-size: 12px; }
+#colorsBox label + input + label { margin-top: 6px; }
 .row { display: flex; align-items: center; justify-content: space-between; }
 .row .right { text-transform: none; letter-spacing: 0; font-weight: 400; gap: 4px; }
 input[type=range] { width: 100%; height: 34px; margin: 2px 0; -webkit-appearance: none; appearance: none; background: transparent; touch-action: pan-x; }

@@ -312,10 +312,37 @@ var Core = (function () {
     return img;
   }
 
+  function resize1(src, w, h, nw, nh) {
+    var out = new Float32Array(nw * nh), x, y;
+    for (y = 0; y < nh; y++) {
+      var sy = Math.min(h - 1, Math.max(0, (y + 0.5) * h / nh - 0.5)), iy = Math.floor(sy), ty = sy - iy, iy2 = Math.min(h - 1, iy + 1);
+      for (x = 0; x < nw; x++) {
+        var sx = Math.min(w - 1, Math.max(0, (x + 0.5) * w / nw - 0.5)), ix = Math.floor(sx), tx = sx - ix, ix2 = Math.min(w - 1, ix + 1);
+        out[y * nw + x] = (src[iy * w + ix] * (1 - tx) + src[iy * w + ix2] * tx) * (1 - ty) + (src[iy2 * w + ix] * (1 - tx) + src[iy2 * w + ix2] * tx) * ty;
+      }
+    }
+    return out;
+  }
+
+  function stroke(mask, w, h, width) {
+    var d = dilateBox(mask, w, h, width), out = new Float32Array(w * h), x, y;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var s = 0, k = 0;
+      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+        var xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        var wt = (dx ? 1 : 2) * (dy ? 1 : 2);
+        s += (d[yy * w + xx] ? 1 : 0) * wt; k += wt;
+      }
+      out[y * w + x] = s / k;
+    }
+    return out;
+  }
+
   return {
     rgbToLab: rgbToLab, labImage: labImage, rgbFromRgba: rgbFromRgba, dtFilter: dtFilter, gaussian: gaussian,
-    resize3: resize3, canny: canny, components: components, dropShort: dropShort, distance: distance,
-    dilateR: dilateR, dilateBox: dilateBox, erodeBox: erodeBox, thin: thin
+    resize3: resize3, resize1: resize1, canny: canny, components: components, dropShort: dropShort, distance: distance,
+    dilateR: dilateR, dilateBox: dilateBox, erodeBox: erodeBox, thin: thin, stroke: stroke
   };
 })();
 
@@ -360,20 +387,7 @@ var Contour = (function () {
     return layers;
   }
 
-  function stroke(mask, w, h, width) {
-    var d = Core.dilateBox(mask, w, h, width), out = new Float32Array(w * h), x, y;
-    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-      var s = 0, k = 0;
-      for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-        var xx = x + dx, yy = y + dy;
-        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-        var wt = (dx ? 1 : 2) * (dy ? 1 : 2);
-        s += (d[yy * w + xx] ? 1 : 0) * wt; k += wt;
-      }
-      out[y * w + x] = s / k;
-    }
-    return out;
-  }
+  var stroke = Core.stroke;
 
   function render(layers, w, h, step) {
     var n = w * h, width = Math.max(w, h) >= 900 ? 3 : 2, acc = new Float32Array(n * 4), i;
@@ -402,6 +416,265 @@ var Contour = (function () {
   }
 
   return { STEPS: STEPS, build: build, render: render };
+})();
+
+var Lines = (function () {
+  var TIPS = {
+    big: ['Крупные формы', 'Рисуй без нажима, лёгкими линиями. Наметь общий силуэт и самые большие формы, детали пока не нужны'],
+    mid: ['Уточнение форм', 'Поправь силуэт и добавь основные изгибы. Сравнивай размеры частей между собой, сетка помогает держать пропорции'],
+    guide: ['Разметка лица', 'Синие линии — разметка. Глаза лежат на одной линии, нос и рот на средней линии лица. Между глазами помещается ещё один глаз'],
+    eyes: ['Глаза', 'Сначала форма глаза — вытянутая миндалина. Внутри круг радужки, верхнее веко прикрывает его край. Зрачок тёмный, блик оставь белым. Ресницы и бровь в конце'],
+    face: ['Нос и губы', 'Нос рисуй намёком: крылья, ноздри и тень под кончиком. У губ сначала линия смыкания, потом верхний и нижний контур'],
+    details: ['Волосы и детали', 'Волосы рисуй прядями по направлению роста. Добавь складки одежды и мелкие детали, нажим пока лёгкий'],
+    detailsNoFace: ['Детали', 'Добавляй детали от крупных к мелким. Нажим всё ещё лёгкий'],
+    final: ['Финальные линии', 'Обведи нужные линии уверенно и чуть сильнее нажимай. Лишние вспомогательные линии сотри ластиком']
+  };
+
+  function threshold(D, t) {
+    var m = new Uint8Array(D.length);
+    for (var i = 0; i < D.length; i++) if (D[i] > t) m[i] = 255;
+    return m;
+  }
+
+  function ridges(D, w, h, lo, hi, minLen) {
+    var sk = Core.thin(threshold(D, lo), w, h), cc = Core.components(sk, w, h, true), mx = new Float32Array(cc.stats.length + 1), i, l;
+    for (i = 0; i < sk.length; i++) { l = cc.lab[i]; if (l && D[i] > mx[l]) mx[l] = D[i]; }
+    var out = new Uint8Array(w * h);
+    for (i = 0; i < sk.length; i++) { l = cc.lab[i]; if (l && mx[l] >= hi && cc.stats[l - 1].area >= minLen) out[i] = 255; }
+    return out;
+  }
+
+  function ovals(list, w, h) {
+    var m = new Uint8Array(w * h);
+    list.forEach(function (o) {
+      var cx = o.c[0], cy = o.c[1], ux = o.u[0], uy = o.u[1], R = Math.max(o.rx, o.ry);
+      var x0 = Math.max(0, Math.floor(cx - R)), y0 = Math.max(0, Math.floor(cy - R)), x1 = Math.min(w, Math.ceil(cx + R)), y1 = Math.min(h, Math.ceil(cy + R));
+      for (var y = y0; y < y1; y++) for (var x = x0; x < x1; x++) {
+        var dx = x - cx, dy = y - cy, a = (dx * ux + dy * uy) / o.rx, b = (-dx * uy + dy * ux) / o.ry;
+        if (a * a + b * b <= 1) m[y * w + x] = 1;
+      }
+    });
+    return m;
+  }
+
+  function bounds(list) {
+    return list.reduce(function (a, o) {
+      var R = Math.max(o.rx, o.ry);
+      return [Math.min(a[0], o.c[0] - R), Math.min(a[1], o.c[1] - R), Math.max(a[2], o.c[0] + R), Math.max(a[3], o.c[1] + R)];
+    }, [1e9, 1e9, -1e9, -1e9]);
+  }
+
+  function line(m, w, h, a, b) {
+    var len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(len * 2));
+    for (var i = 0; i <= n; i++) {
+      var x = Math.round(a[0] + (b[0] - a[0]) * i / n), y = Math.round(a[1] + (b[1] - a[1]) * i / n);
+      if (x >= 0 && y >= 0 && x < w && y < h) m[y * w + x] = 255;
+    }
+  }
+
+  function ellipse(m, w, h, c, rx, ry, ang) {
+    var n = Math.ceil((rx + ry) * 4), ca = Math.cos(ang), sa = Math.sin(ang), prev = null;
+    for (var i = 0; i <= n; i++) {
+      var t = i / n * Math.PI * 2, ex = Math.cos(t) * rx, ey = Math.sin(t) * ry;
+      var p = [c[0] + ex * ca - ey * sa, c[1] + ex * sa + ey * ca];
+      if (prev) line(m, w, h, prev, p);
+      prev = p;
+    }
+  }
+
+  function add(a, b, k) { return [a[0] + b[0] * k, a[1] + b[1] * k]; }
+
+  function faceParts(face, w, h) {
+    var e1 = face.kps[0], e2 = face.kps[1], nose = face.kps[2], m1 = face.kps[3], m2 = face.kps[4];
+    var d = Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) || face.w * 0.4;
+    var u = [(e2[0] - e1[0]) / d, (e2[1] - e1[1]) / d];
+    var mid = [(e1[0] + e2[0]) / 2, (e1[1] + e2[1]) / 2], mouth = [(m1[0] + m2[0]) / 2, (m1[1] + m2[1]) / 2];
+    var down = [mouth[0] - mid[0], mouth[1] - mid[1]];
+    var v = [-u[1], u[0]];
+    var eyes = [e1, e2].map(function (e) { return { c: add(e, v, -0.1 * d), rx: 0.42 * d, ry: 0.34 * d, u: u }; });
+    var along = function (p) { return (p[0] - mid[0]) * v[0] + (p[1] - mid[1]) * v[1]; };
+    var nTop = along(nose) - 0.3 * d, nBot = Math.max(along(m1), along(m2)) + 0.28 * d;
+    var across = function (p) { return (p[0] - mid[0]) * u[0] + (p[1] - mid[1]) * u[1]; };
+    var nl = Math.min(across(nose), across(m1), across(m2)) - 0.22 * d, nr = Math.max(across(nose), across(m1), across(m2)) + 0.22 * d;
+    var nm = { c: add(add(mid, u, (nl + nr) / 2), v, (nTop + nBot) / 2), rx: Math.max(0.4 * d, (nr - nl) / 2), ry: (nBot - nTop) / 2, u: u };
+    var g = new Uint8Array(w * h), ang = Math.atan2(u[1], u[0]);
+    line(g, w, h, add(mid, u, -1.3 * d), add(mid, u, 1.3 * d));
+    line(g, w, h, add(mid, down, -1.2), add(mouth, down, 0.7));
+    var nb = add(mid, down, ((nose[0] - mid[0]) * down[0] + (nose[1] - mid[1]) * down[1]) / (down[0] * down[0] + down[1] * down[1] || 1));
+    line(g, w, h, add(nb, u, -0.4 * d), add(nb, u, 0.4 * d));
+    line(g, w, h, add(m1, u, -0.15 * d), add(m2, u, 0.15 * d));
+    var top = add(mid, down, -1.5), chin = add(mouth, down, 0.65);
+    var c = [(top[0] + chin[0]) / 2, (top[1] + chin[1]) / 2], ry = Math.hypot(chin[0] - top[0], chin[1] - top[1]) / 2;
+    ellipse(g, w, h, c, 1.15 * d, ry, ang);
+    var fb = [face.x, face.y, face.x + face.w, face.y + face.h];
+    return { eyes: eyes, nm: nm, box: fb, guide: g, d: d };
+  }
+
+  function build(maps, faces, w, h, detail) {
+    var n = w * h, f = 1.6 * Math.pow(2, (detail - 70) / 60), diag = Math.hypot(w, h), i;
+    var r = Math.max(2, Math.round(3.5 * Math.max(w, h) / 1000));
+    var C = Core.resize1(maps[0].d, maps[0].w, maps[0].h, w, h), M = Core.resize1(maps[1].d, maps[1].w, maps[1].h, w, h), F = maps[2].d;
+    var tF = 0.375 + 0.0015 * (70 - detail);
+    var sC = ridges(C, w, h, 0.3, 0.45, Math.max(14, 0.045 * diag / f));
+    var sM = ridges(M, w, h, 0.22, 0.45, Math.max(10, 0.02 * diag / f));
+    var sF = ridges(F, w, h, 0.216 + 0.0006 * (70 - detail), tF, Math.max(8, 0.016 * diag / f));
+    var minPiece = Math.max(5, 0.006 * diag / f);
+    var union = new Uint8Array(n), steps = [], parts = (faces || []).map(function (fc) { return faceParts(fc, w, h); });
+
+    function push(tip, sk, src, region, focus) {
+      var near = Core.dilateR(union, w, h, r), e = new Uint8Array(n);
+      for (i = 0; i < n; i++) if (sk[i] && !near[i] && (!region || region[i])) e[i] = 255;
+      e = Core.dropShort(e, w, h, minPiece);
+      for (i = 0; i < n; i++) if (e[i]) union[i] = 255;
+      var zone = Core.distance(e, w, h), a = new Float32Array(n), zr = r * 0.6 + 0.5;
+      for (i = 0; i < n; i++) if (zone[i] <= zr && (!region || region[i])) a[i] = Math.max(0, Math.min(1, (src[i] - 0.1) / 0.4)) * Math.min(1, zr + 0.5 - zone[i]);
+      steps.push({ kind: 'lines', title: tip[0], hint: tip[1], mask: e, alpha: a, focus: focus || null });
+    }
+
+    if (parts.length) {
+      var eyeBoxes = [], nmBoxes = [];
+      parts.forEach(function (p) { eyeBoxes = eyeBoxes.concat(p.eyes); nmBoxes.push(p.nm); });
+      var eyeMask = ovals(eyeBoxes, w, h), nmMask = ovals(nmBoxes, w, h), outside = new Uint8Array(n);
+      for (i = 0; i < n; i++) { if (eyeMask[i]) nmMask[i] = 0; outside[i] = eyeMask[i] || nmMask[i] ? 0 : 1; }
+      push(TIPS.big, sC, C, outside);
+      push(TIPS.mid, sM, M, outside);
+      var g = new Uint8Array(n);
+      parts.forEach(function (p) { for (i = 0; i < n; i++) if (p.guide[i]) g[i] = 255; });
+      var fu = parts.reduce(function (a, p) { return [Math.min(a[0], p.box[0]), Math.min(a[1], p.box[1]), Math.max(a[2], p.box[2]), Math.max(a[3], p.box[3])]; }, [w, h, 0, 0]);
+      steps.push({ kind: 'guide', title: TIPS.guide[0], hint: TIPS.guide[1], mask: g, focus: pad(fu, 0.35, w, h) });
+      push(TIPS.eyes, sF, F, eyeMask, pad(bounds(eyeBoxes), 0.3, w, h));
+      push(TIPS.face, sF, F, nmMask, pad(fu, 0.15, w, h));
+      push(TIPS.details, sF, F);
+    } else {
+      push(TIPS.big, sC, C);
+      push(TIPS.mid, sM, M);
+      push(TIPS.detailsNoFace, sF, F);
+    }
+
+    var keep = Core.dropShort(threshold(F, tF * 0.85), w, h, Math.max(10, 0.01 * diag / f)), A = new Float32Array(n);
+    keep = Core.dilateBox(keep, w, h, 3);
+    for (i = 0; i < n; i++) if (keep[i]) A[i] = Math.max(0, Math.min(1, (F[i] - 0.12) / 0.55));
+    steps.forEach(function (s) { if (s.alpha) for (i = 0; i < n; i++) if (s.alpha[i] > A[i]) A[i] = s.alpha[i]; });
+    steps.push({ kind: 'final', title: TIPS.final[0], hint: TIPS.final[1], alpha: A });
+    return steps;
+  }
+
+  function pad(b, k, w, h) {
+    var dx = (b[2] - b[0]) * k, dy = (b[3] - b[1]) * k;
+    var x0 = Math.max(0, b[0] - dx), y0 = Math.max(0, b[1] - dy), x1 = Math.min(w, b[2] + dx), y1 = Math.min(h, b[3] + dy);
+    return [x0 / w, y0 / h, x1 / w, y1 / h];
+  }
+
+  function render(steps, w, h, step) {
+    var n = w * h, width = Math.max(w, h) >= 900 ? 3 : 2, acc = new Float32Array(n * 4), i, cur = steps[step];
+    function paint(alpha, col, mul) {
+      for (var i = 0; i < n; i++) {
+        var a = alpha[i] * mul;
+        if (a <= 0) continue;
+        var p = i * 4;
+        acc[p] = acc[p] * (1 - a) + col[0] * a; acc[p + 1] = acc[p + 1] * (1 - a) + col[1] * a;
+        acc[p + 2] = acc[p + 2] * (1 - a) + col[2] * a; acc[p + 3] = acc[p + 3] * (1 - a) + a;
+      }
+    }
+    if (cur.kind === 'final') paint(cur.alpha, [28, 28, 30], 1);
+    else {
+      var prev = new Float32Array(n), gi = -1;
+      for (var k = 0; k < step; k++) {
+        if (steps[k].kind === 'guide') { gi = k; continue; }
+        var pa = steps[k].alpha;
+        for (i = 0; i < n; i++) if (pa[i] > prev[i]) prev[i] = pa[i];
+      }
+      paint(prev, [140, 140, 145], 0.75);
+      if (gi >= 0 && step - gi <= 2) paint(Core.stroke(steps[gi].mask, w, h, width - 1), [40, 140, 255], 0.45);
+      if (cur.kind === 'guide') paint(Core.stroke(cur.mask, w, h, width), [20, 120, 255], 1);
+      else paint(cur.alpha, [235, 40, 30], 1);
+    }
+    var out = new Uint8ClampedArray(n * 4);
+    for (i = 0; i < n; i++) {
+      var p = i * 4, a = acc[p + 3];
+      if (a > 1e-4) { out[p] = acc[p] / a; out[p + 1] = acc[p + 1] / a; out[p + 2] = acc[p + 2] / a; out[p + 3] = a * 255; }
+    }
+    return out;
+  }
+
+  return { build: build, render: render };
+})();
+
+var Faces = (function () {
+  function decode(out, scale, minScore) {
+    var faces = [];
+    [8, 16, 32].forEach(function (st) {
+      var cols = 640 / st, cls = out['cls_' + st].data, obj = out['obj_' + st].data, bb = out['bbox_' + st].data, kp = out['kps_' + st].data;
+      for (var i = 0; i < cls.length; i++) {
+        var sc = Math.sqrt(Math.max(0, Math.min(1, cls[i])) * Math.max(0, Math.min(1, obj[i])));
+        if (sc < minScore) continue;
+        var r = Math.floor(i / cols), c = i % cols;
+        var cx = (c + bb[i * 4]) * st, cy = (r + bb[i * 4 + 1]) * st, bw = Math.exp(bb[i * 4 + 2]) * st, bh = Math.exp(bb[i * 4 + 3]) * st;
+        var kps = [];
+        for (var j = 0; j < 5; j++) kps.push([(kp[i * 10 + j * 2] + c) * st / scale, (kp[i * 10 + j * 2 + 1] + r) * st / scale]);
+        faces.push({ score: sc, x: (cx - bw / 2) / scale, y: (cy - bh / 2) / scale, w: bw / scale, h: bh / scale, kps: kps });
+      }
+    });
+    faces.sort(function (a, b) { return b.score - a.score; });
+    var keep = [];
+    faces.forEach(function (f) {
+      for (var k = 0; k < keep.length; k++) if (iou(f, keep[k]) > 0.3) return;
+      keep.push(f);
+    });
+    return keep;
+  }
+
+  function iou(a, b) {
+    var x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y), x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
+    var i = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+    return i / (a.w * a.h + b.w * b.h - i || 1);
+  }
+
+  function input(rgb, w, h) {
+    var scale = 640 / Math.max(w, h), nw = Math.max(1, Math.round(w * scale)), nh = Math.max(1, Math.round(h * scale));
+    var sm = Core.resize3(rgb, w, h, nw, nh), x = new Float32Array(3 * 640 * 640), plane = 640 * 640;
+    for (var y = 0; y < nh; y++) for (var xx = 0; xx < nw; xx++) {
+      var s = (y * nw + xx) * 3, d = y * 640 + xx;
+      x[d] = sm[s + 2]; x[plane + d] = sm[s + 1]; x[2 * plane + d] = sm[s];
+    }
+    return { data: x, scale: scale };
+  }
+
+  return { decode: decode, input: input };
+})();
+
+var Pipeline = (function () {
+  var SIZES = [256, 512, 768];
+
+  function maps(ort, net, rgba, w, h) {
+    var rgb = Core.rgbFromRgba(rgba, w * h), out = [];
+    return SIZES.reduce(function (p, S) {
+      return p.then(function () {
+        var k = Math.min(1, S / Math.max(w, h)), nw = Math.max(8, Math.round(w * k / 8) * 8), nh = Math.max(8, Math.round(h * k / 8) * 8);
+        var sm = Core.resize3(rgb, w, h, nw, nh), plane = nw * nh, x = new Float32Array(3 * plane), i;
+        for (i = 0; i < plane; i++) { x[i] = sm[i * 3] / 255; x[plane + i] = sm[i * 3 + 1] / 255; x[2 * plane + i] = sm[i * 3 + 2] / 255; }
+        var feeds = {};
+        feeds[net.inputNames[0]] = new ort.Tensor('float32', x, [1, 3, nh, nw]);
+        return net.run(feeds).then(function (res) {
+          var y = res[net.outputNames[0]].data, d = new Float32Array(plane);
+          for (i = 0; i < plane; i++) d[i] = 1 - Math.max(0, Math.min(1, y[i]));
+          out.push({ d: d, w: nw, h: nh });
+        });
+      });
+    }, Promise.resolve()).then(function () { return out; });
+  }
+
+  function faces(ort, det, rgba, w, h, fw, fh) {
+    var inp = Faces.input(Core.rgbFromRgba(rgba, w * h), w, h);
+    return det.run({ input: new ort.Tensor('float32', inp.data, [1, 3, 640, 640]) }).then(function (res) {
+      var sx = fw / w, sy = fh / h, min = 0.04 * Math.min(w, h);
+      return Faces.decode(res, inp.scale, 0.7).filter(function (f) { return f.w >= min; }).slice(0, 3).map(function (f) {
+        return { score: f.score, x: f.x * sx, y: f.y * sy, w: f.w * sx, h: f.h * sy, kps: f.kps.map(function (p) { return [p[0] * sx, p[1] * sy]; }) };
+      });
+    });
+  }
+
+  return { maps: maps, faces: faces };
 })();
 
 var Colors = (function () {
@@ -713,4 +986,4 @@ var Colors = (function () {
   return { build: build, render: render, stepCount: stepCount, stepTitle: stepTitle };
 })();
 
-if (typeof module !== 'undefined') module.exports = { Core: Core, Contour: Contour, Colors: Colors };
+if (typeof module !== 'undefined') module.exports = { Core: Core, Contour: Contour, Lines: Lines, Faces: Faces, Pipeline: Pipeline, Colors: Colors };

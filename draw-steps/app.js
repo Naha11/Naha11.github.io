@@ -7,7 +7,7 @@
   var S = {
     w: 0, h: 0, rgba: null, orig: null, name: 'картинка', mode: 'contour', step: { contour: 0, colors: 0 },
     contour: null, pal: null, layer: document.createElement('canvas'), layerOpaque: false,
-    under: 0, grid: false, cell: 50, comparing: false, camera: false, camAlpha: 0.75, locked: false,
+    under: 0, grid: false, cell: 50, comparing: false, camera: false, camAlpha: 0.75, locked: false, clean: false, focused: false, token: 0,
     view: { x: 0, y: 0, s: 1, r: 0 }, ids: { contour: 0, colors: 0 }, workers: {}, busy: {}, stream: null, wake: null, torch: false
   };
 
@@ -36,11 +36,19 @@
     var dpr = Math.min(window.devicePixelRatio || 1, 3);
     stage.width = Math.round(innerWidth * dpr);
     stage.height = Math.round(innerHeight * dpr);
-    if (S.fitted !== false) fit(); else draw();
+    var f = curFocus();
+    if (S.focused && f) zoomTo(f);
+    else if (S.fitted !== false) fit(); else draw();
+  }
+
+  function curFocus() {
+    if (S.mode !== 'contour' || !S.contour || S.camera) return null;
+    var st = S.contour.steps[S.step.contour];
+    return st ? st.focus : null;
   }
 
   function area() {
-    if (S.camera) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+    if (S.camera || S.clean) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
     var top = $('top').getBoundingClientRect().bottom, r = sheet.getBoundingClientRect();
     if (innerWidth >= 900) return { x: 0, y: top, w: r.left, h: innerHeight - top };
     return { x: 0, y: top, w: innerWidth, h: r.top - top };
@@ -53,6 +61,22 @@
     if (!(s > 0)) s = 0.1;
     S.view = { s: s, r: 0, x: a.x + (a.w - S.w * s) / 2, y: a.y + (a.h - S.h * s) / 2 };
     S.fitted = true;
+    S.focused = false;
+    draw();
+  }
+
+  function zoomTo(f) {
+    var a = area(), x0 = f[0] * S.w, y0 = f[1] * S.h, rw = (f[2] - f[0]) * S.w, rh = (f[3] - f[1]) * S.h;
+    var s = Math.min((a.w - 28) / rw, (a.h - 28) / rh);
+    if (!(s > 0)) return;
+    var x = a.x + (a.w - rw * s) / 2 - x0 * s, y = a.y + (a.h - rh * s) / 2 - y0 * s;
+    function edge(p, lo, len, size) {
+      if (size <= len) return lo + (len - size) / 2;
+      return Math.min(lo, Math.max(lo + len - size, p));
+    }
+    S.view = { s: s, r: 0, x: edge(x, a.x, a.w, S.w * s), y: edge(y, a.y, a.h, S.h * s) };
+    S.fitted = false;
+    S.focused = true;
     draw();
   }
 
@@ -130,7 +154,7 @@
     c2.fillStyle = '#fff'; c2.fillRect(0, 0, w, h);
     c2.imageSmoothingQuality = 'high';
     c2.drawImage(cur, 0, 0, w, h);
-    S.orig = cv; S.w = w; S.h = h;
+    S.orig = cv; S.w = w; S.h = h; S.token++;
     S.rgba = new Uint8Array(c2.getImageData(0, 0, w, h).data.buffer);
     S.contour = null; S.pal = null; S.step = { contour: 0, colors: 0 };
     S.layer.width = 0;
@@ -143,7 +167,7 @@
   }
 
   function worker(kind) {
-    if (S.busy[kind] && S.workers[kind]) { S.workers[kind].terminate(); S.workers[kind] = null; }
+    if (kind === 'colors' && S.busy[kind] && S.workers[kind]) { S.workers[kind].terminate(); S.workers[kind] = null; }
     if (!S.workers[kind]) {
       var wk = new Worker('worker.js');
       wk.onmessage = onResult;
@@ -158,40 +182,56 @@
     var id = ++S.ids[kind], wk = worker(kind), copy = S.rgba.slice();
     S.busy[kind] = true;
     busy();
-    wk.postMessage({ type: kind, id: id, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value }, [copy.buffer]);
+    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value }, [copy.buffer]);
   }
 
-  function busy() {
+  function busy(text) {
+    $('busyText').textContent = text || 'Обработка…';
     $('busy').classList.toggle('hidden', !(S.busy.contour || S.busy.colors));
   }
 
   function onResult(e) {
-    var m = e.data, kind = m.type === 'error' ? m.kind : m.type;
+    var m = e.data;
+    if (m.type === 'log') { console.log(m.text); return; }
+    var kind = m.type === 'error' || m.type === 'progress' ? m.kind : m.type;
     if (m.id !== S.ids[kind]) return;
+    if (m.type === 'progress') { busy(m.text); return; }
     S.busy[kind] = false;
     busy();
     if (m.type === 'error') { toast('Ошибка обработки, попробуй другие настройки'); return; }
-    if (kind === 'contour') S.contour = m.renders;
-    else { S.pal = m.pal; fillPalette(); }
+    if (kind === 'contour') {
+      S.contour = { renders: m.renders, steps: m.steps, rw: m.rw, rh: m.rh };
+      console.log('contour', m.ai ? 'ai' : 'plain', 'faces', m.faces, 'ms', m.ms);
+    } else { S.pal = m.pal; fillPalette(); }
     S.step[kind] = Math.min(S.step[kind], count(kind) - 1);
     if (kind === S.mode) refresh();
   }
 
   function count(mode) {
-    if (mode === 'contour') return S.contour ? S.contour.length : 0;
+    if (mode === 'contour') return S.contour ? S.contour.renders.length : 0;
     return S.pal ? Colors.stepCount(S.pal) : 0;
   }
 
   function titles(mode, i) {
-    return mode === 'contour' ? Contour.STEPS[i] : Colors.stepTitle(S.pal, i);
+    if (mode === 'contour') { var st = S.contour.steps[i]; return [st.title, st.hint]; }
+    return Colors.stepTitle(S.pal, i);
   }
 
   function renderStep(mode, i) {
     var cv = document.createElement('canvas');
     cv.width = S.w; cv.height = S.h;
     var c2 = cv.getContext('2d'), data;
-    if (mode === 'contour') data = S.contour[i];
-    else data = Colors.render(S.pal, S.w, S.h, i, S.rgba);
+    if (mode === 'contour') {
+      var C = S.contour, tmp = document.createElement('canvas');
+      data = C.renders[i];
+      tmp.width = C.rw; tmp.height = C.rh;
+      tmp.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, C.rw * C.rh * 4), C.rw, C.rh), 0, 0);
+      c2.imageSmoothingEnabled = true;
+      c2.imageSmoothingQuality = 'high';
+      c2.drawImage(tmp, 0, 0, S.w, S.h);
+      return cv;
+    }
+    data = Colors.render(S.pal, S.w, S.h, i, S.rgba);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
     if (mode === 'colors' && i === 0) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
@@ -232,7 +272,8 @@
       $('title').textContent = 'Готовлю шаги…';
       $('hint').textContent = 'Это займёт пару секунд';
       $('chip').classList.add('hidden');
-      $('prev').disabled = $('next').disabled = true;
+      $('prev').disabled = $('next').disabled = $('miniPrev').disabled = $('miniNext').disabled = true;
+      $('miniLabel').textContent = 'Готовлю шаги…';
       dots.innerHTML = '';
       S.layer.width = 0;
       draw();
@@ -242,8 +283,9 @@
     $('stepno').textContent = 'ШАГ ' + (i + 1) + ' ИЗ ' + n;
     $('title').textContent = t[0];
     $('hint').textContent = t[1];
-    $('prev').disabled = i === 0;
-    $('next').disabled = i === n - 1;
+    $('prev').disabled = $('miniPrev').disabled = i === 0;
+    $('next').disabled = $('miniNext').disabled = i === n - 1;
+    $('miniLabel').textContent = (i + 1) + '/' + n + ' · ' + t[0];
     dots.innerHTML = '';
     for (var d = 0; d < n; d++) {
       var dot = document.createElement('i');
@@ -264,7 +306,10 @@
     });
     S.layer = renderStep(mode, i);
     S.layerOpaque = !contour;
-    draw();
+    var focus = contour ? S.contour.steps[i].focus : null;
+    if (!S.camera && focus && (S.fitted || S.focused)) zoomTo(focus);
+    else if (!S.camera && S.focused) fit();
+    else draw();
   }
 
   function goto(i) {
@@ -501,6 +546,7 @@
     place(anchor.x, anchor.y, g.cx, g.cy);
     gesture = g;
     S.fitted = false;
+    S.focused = false;
     draw();
   });
   function up(e) {
@@ -516,6 +562,7 @@
     v.s = Math.max(0.03, Math.min(40, v.s * Math.pow(1.0015, -e.deltaY)));
     place(anchor.x, anchor.y, e.clientX, e.clientY);
     S.fitted = false;
+    S.focused = false;
     draw();
   }, { passive: false });
 
@@ -531,10 +578,24 @@
     if (S.fitted) setTimeout(fit, 30);
   }
   $('grip').onclick = $('moreBtn').onclick = function () { setSheet(!sheet.classList.contains('collapsed')); };
+  function setClean(on) {
+    S.clean = on;
+    document.body.classList.toggle('clean', on);
+    setTimeout(function () {
+      var f = curFocus();
+      if (S.focused && f) zoomTo(f);
+      else if (S.fitted) fit();
+      else draw();
+    }, 30);
+  }
+  $('hideUi').onclick = $('camHide').onclick = function () { setClean(true); };
+  $('miniShow').onclick = function () { setClean(false); };
+  $('miniPrev').onclick = function () { goto(S.step[S.mode] - 1); };
+  $('miniNext').onclick = function () { goto(S.step[S.mode] + 1); };
 
   var timers = {};
   function later(kind) { clearTimeout(timers[kind]); timers[kind] = setTimeout(function () { run(kind); }, 350); }
-  $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail2', this.value); later('contour'); };
+  $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail3', this.value); later('contour'); };
   $('k').oninput = function () { $('kV').textContent = this.value; store('k2', this.value); later('colors'); };
   $('simp').oninput = function () { $('simpV').textContent = this.value; store('simp', this.value); later('colors'); };
   $('under').oninput = function () { S.under = this.value / 100; $('underV').textContent = this.value + '%'; draw(); };
@@ -598,7 +659,7 @@
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) $('iosHint').classList.remove('hidden');
   if (!APP && /Android/i.test(navigator.userAgent)) $('apk').classList.remove('hidden');
 
-  [['detail', 'detailV', 'detail2'], ['k', 'kV', 'k2'], ['simp', 'simpV', 'simp'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
+  [['detail', 'detailV', 'detail3'], ['k', 'kV', 'k2'], ['simp', 'simpV', 'simp'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
     var v = store(p[2]);
     if (v === null || v === undefined) return;
     $(p[0]).value = v;
@@ -609,9 +670,22 @@
   S.camAlpha = $('camAlpha').value / 100;
 
   window.addEventListener('resize', resize);
-  if (!APP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  if (!APP && 'serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+    if (!self.crossOriginIsolated) {
+      var reload = function () {
+        var n = +(sessionStorage.getItem('coi') || 0);
+        if (n > 1 || S.w) return;
+        sessionStorage.setItem('coi', n + 1);
+        location.reload();
+      };
+      navigator.serviceWorker.addEventListener('controllerchange', reload);
+      if (navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(function (r) { if (r.active && r.active.state === 'activated') reload(); });
+    }
+  }
   function back() {
     if (!$('camtip').classList.contains('hidden')) { $('camtip').classList.add('hidden'); return true; }
+    if (S.clean) { setClean(false); return true; }
     if (S.camera) { stopCamera(); return true; }
     if (S.w && innerWidth < 900 && !sheet.classList.contains('collapsed')) { setSheet(true); return true; }
     return false;
@@ -621,6 +695,6 @@
       .then(function (b) { readFile(new File([b], 'картинка', { type: b.type || 'image/jpeg' })); })
       .catch(function () { toast('Не получилось открыть картинку'); });
   }
-  window.DrawSteps = { S: S, setImage: setImage, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed, back: back, openShared: openShared };
+  window.DrawSteps = { S: S, setImage: setImage, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed, back: back, openShared: openShared, setClean: setClean };
   resize();
 })();

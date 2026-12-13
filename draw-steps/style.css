@@ -39,6 +39,9 @@ body.camera #cam { display: block; }
 .seg button { border-radius: 0; padding: 8px 14px; }
 .seg button:first-child { border-radius: 10px 0 0 10px; }
 .seg button:last-child { border-radius: 0 10px 10px 0; border-left: none; }
+.order { margin: 4px 0 12px; }
+.order button { flex: 1; }
+.seg button:disabled { opacity: 0.4; }
 .seg button.on { background: var(--accent-dim); border-color: var(--accent); color: #ffb08f; font-weight: 600; }
 body.camera #top { display: none; }
 

@@ -156,7 +156,7 @@
     c2.drawImage(cur, 0, 0, w, h);
     S.orig = cv; S.w = w; S.h = h; S.token++;
     S.rgba = new Uint8Array(c2.getImageData(0, 0, w, h).data.buffer);
-    S.contour = null; S.pal = null; S.ai = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
+    S.contour = null; S.pal = null; S.palRaw = null; S.ai = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
     S.layer.width = 0;
     document.body.classList.add('loaded');
     if (innerWidth < 900) setSheet(true);
@@ -203,7 +203,7 @@
       S.contour = { renders: m.renders, steps: m.steps, rw: m.rw, rh: m.rh };
       console.log('contour', m.ai ? 'ai' : 'plain', 'faces', m.faces, 'ms', m.ms);
       if (S.colorsFor !== S.token) { S.colorsFor = S.token; S.ai = m.zones || null; run('colors'); }
-    } else { S.pal = m.pal; fillPalette(); }
+    } else { S.palRaw = m.pal; usePal(); }
     S.step[kind] = Math.min(S.step[kind], count(kind) - 1);
     if (kind === S.mode) refresh();
   }
@@ -248,6 +248,16 @@
       });
     }
     return cv;
+  }
+
+  function usePal() {
+    var raw = S.palRaw, parts = S.order === 'parts' && raw && raw.steps;
+    S.pal = !raw ? null : parts || !raw.steps ? raw : Object.assign({}, raw, { steps: null, stepOf: null });
+    Array.prototype.forEach.call(document.querySelectorAll('#order button'), function (b) {
+      b.classList.toggle('on', b.dataset.order === (parts ? 'parts' : 'colors'));
+      b.disabled = b.dataset.order === 'parts' && !!raw && !raw.steps;
+    });
+    if (S.pal) fillPalette();
   }
 
   function fillPalette() {
@@ -604,6 +614,17 @@
   var timers = {};
   function later(kind) { clearTimeout(timers[kind]); timers[kind] = setTimeout(function () { run(kind); }, 350); }
   $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail3', this.value); later('contour'); };
+  S.order = store('order') === 'parts' ? 'parts' : 'colors';
+  Array.prototype.forEach.call(document.querySelectorAll('#order button'), function (b) {
+    b.addEventListener('click', function () {
+      if (b.disabled || S.order === b.dataset.order) return;
+      S.order = b.dataset.order;
+      store('order', S.order);
+      usePal();
+      if (S.pal) { S.step.colors = 0; refresh(); }
+    });
+  });
+  usePal();
   $('k').oninput = function () { $('kV').textContent = this.value; store('k2', this.value); later('colors'); };
   $('simp').oninput = function () { $('simpV').textContent = this.value; store('simp', this.value); later('colors'); };
   $('under').oninput = function () { S.under = this.value / 100; $('underV').textContent = this.value + '%'; draw(); };

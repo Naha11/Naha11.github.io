@@ -1096,48 +1096,47 @@ var Colors = (function () {
     var start = new Uint32Array(9), pos = new Uint32Array(8), idx = new Int32Array(n);
     for (z = 0; z < 8; z++) start[z + 1] = start[z] + cnt[z];
     for (i = 0; i < n; i++) { z = Z[i]; idx[start[z] + pos[z]++] = i; }
-    var big = [0, 1, 2, 3, 4].filter(function (q) { return cnt[q] > 0; }), wsum = 0, kz = [0, 0, 0, 0, 0, 2, 5, 3], wz = [0.7, 0.9, 1, 2.2, 1.1];
-    big.forEach(function (q) { wsum += wz[q] * Math.sqrt(cnt[q]); });
-    big.forEach(function (q) { kz[q] = Math.max(q === 3 ? 4 : 2, Math.round(Math.max(4, k) * wz[q] * Math.sqrt(cnt[q]) / wsum)); });
-    var centers = [], czone = [], ccount = [], cid = new Int16Array(n);
-    for (z = 0; z < 8; z++) {
+    var kz = [0, 0, 0, 0, 0, 2, 5, 3], thrFace = [0, 0, 0, 0, 0, 6, 5, 4], centers = [], czone = [], ccount = [], cid = new Int16Array(n), q, pi, bi, bd, e, nb = start[5];
+    var gm = Math.min(nb, 60000), gs = new Float32Array(gm * 3);
+    for (i = 0; i < gm; i++) { pi = idx[Math.floor(rand() * nb)]; for (c = 0; c < 3; c++) gs[i * 3 + c] = lab[pi * 3 + c]; }
+    var gk = Math.max(1, Math.min(k, gm)), G = kmeans(gs, gm, gk, rand);
+    for (j = 0; j < gk; j++) { centers.push([G[j * 3], G[j * 3 + 1], G[j * 3 + 2]]); czone.push(-1); ccount.push(0); }
+    for (q = 0; q < nb; q++) {
+      pi = idx[q]; bi = 0; bd = 1e18;
+      for (j = 0; j < gk; j++) {
+        e = (lab[pi * 3] - G[j * 3]) * (lab[pi * 3] - G[j * 3]) + (lab[pi * 3 + 1] - G[j * 3 + 1]) * (lab[pi * 3 + 1] - G[j * 3 + 1]) + (lab[pi * 3 + 2] - G[j * 3 + 2]) * (lab[pi * 3 + 2] - G[j * 3 + 2]);
+        if (e < bd) { bd = e; bi = j; }
+      }
+      cid[pi] = bi; ccount[bi]++;
+    }
+    var faceCnt = new Uint32Array(gk);
+    for (q = start[3]; q < start[4]; q++) faceCnt[cid[idx[q]]]++;
+    for (z = 5; z < 8; z++) {
       if (!cnt[z]) continue;
-      var m = Math.min(cnt[z], 20000), sample = new Float32Array(m * 3), src = z >= 5 ? raw : lab;
-      for (i = 0; i < m; i++) { var p = idx[start[z] + Math.floor(rand() * cnt[z])]; for (c = 0; c < 3; c++) sample[i * 3 + c] = src[p * 3 + c]; }
-      var kk = Math.max(1, Math.min(kz[z], m)), cen = kmeans(sample, m, kk, rand), base = centers.length;
-      for (j = 0; j < kk; j++) { centers.push([cen[j * 3], cen[j * 3 + 1], cen[j * 3 + 2]]); czone.push(z); ccount.push(0); }
-      for (var q = start[z]; q < start[z + 1]; q++) {
-        var pi = idx[q], bi = 0, bd = 1e18;
+      var m = Math.min(cnt[z], 20000), sample = new Float32Array(m * 3);
+      for (i = 0; i < m; i++) { pi = idx[start[z] + Math.floor(rand() * cnt[z])]; for (c = 0; c < 3; c++) sample[i * 3 + c] = raw[pi * 3 + c]; }
+      var kk = Math.max(1, Math.min(kz[z], m)), cen = kmeans(sample, m, kk, rand), map = [], major = [];
+      for (j = 0; j < gk; j++) if (faceCnt[j] >= cnt[3] * (z === 5 ? 0.15 : 0.03)) major.push(j);
+      for (j = 0; j < kk; j++) {
+        var cc = [cen[j * 3], cen[j * 3 + 1], cen[j * 3 + 2]], to = -1, best = thrFace[z];
+        major.forEach(function (fc) { var d = de2000(cc, centers[fc]); if (d < best) { best = d; to = fc; } });
+        if (to >= 0) { map.push([to, 1]); continue; }
+        best = 4;
+        for (var g = 0; g < gk; g++) { var d = de2000(cc, centers[g]); if (d < best) { best = d; to = g; } }
+        if (to >= 0) { map.push([to, 0]); continue; }
+        map.push([centers.length, 0]); centers.push(cc); czone.push(z); ccount.push(0);
+      }
+      for (q = start[z]; q < start[z + 1]; q++) {
+        pi = idx[q]; bi = 0; bd = 1e18;
         for (j = 0; j < kk; j++) {
-          var ex = src[pi * 3] - cen[j * 3], ey = src[pi * 3 + 1] - cen[j * 3 + 1], ez = src[pi * 3 + 2] - cen[j * 3 + 2], e = ex * ex + ey * ey + ez * ez;
+          e = (raw[pi * 3] - cen[j * 3]) * (raw[pi * 3] - cen[j * 3]) + (raw[pi * 3 + 1] - cen[j * 3 + 1]) * (raw[pi * 3 + 1] - cen[j * 3 + 1]) + (raw[pi * 3 + 2] - cen[j * 3 + 2]) * (raw[pi * 3 + 2] - cen[j * 3 + 2]);
           if (e < bd) { bd = e; bi = j; }
         }
-        cid[pi] = base + bi; ccount[base + bi]++;
+        cid[pi] = map[bi][0]; ccount[map[bi][0]]++;
+        if (map[bi][1]) Z[pi] = 3;
       }
     }
-    var faceC = [];
-    centers.forEach(function (cc, ci) { if (czone[ci] === 3) faceC.push(ci); });
-    var moveTo = centers.map(function (cc, ci) {
-      var thr = { 5: 6, 6: 5, 7: 4 }[czone[ci]];
-      if (!thr || !faceC.length) return -1;
-      var bi = -1, bd = thr;
-      faceC.forEach(function (fc) {
-        if (ccount[fc] < cnt[3] * 0.15) return;
-        var d = de2000(cc, centers[fc]);
-        if (d < bd) { bd = d; bi = fc; }
-      });
-      return bi;
-    });
-    for (i = 0; i < n; i++) { var mv = moveTo[cid[i]]; if (mv >= 0) { ccount[cid[i]]--; cid[i] = mv; ccount[mv]++; Z[i] = 3; } }
-    var palOf = new Int16Array(centers.length).fill(-1), pal = [];
-    centers.map(function (_, ci) { return ci; }).sort(function (a, b) { return ccount[b] - ccount[a]; }).forEach(function (ci) {
-      if (!ccount[ci]) return;
-      for (var pj = 0; pj < pal.length; pj++) if (de2000(centers[ci], pal[pj]) < 2.5) { palOf[ci] = pj; return; }
-      if (pal.length < 63) { palOf[ci] = pal.length; pal.push(centers[ci]); return; }
-      var bj = 0, bd = 1e9;
-      for (pj = 0; pj < pal.length; pj++) { var d = de2000(centers[ci], pal[pj]); if (d < bd) { bd = d; bj = pj; } }
-      palOf[ci] = bj;
-    });
+    var palOf = centers.map(function (_, ci) { return Math.min(ci, 63); }), pal = centers.slice(0, 64);
     var K = new Uint16Array(n);
     for (i = 0; i < n; i++) K[i] = Z[i] * 64 + Math.max(0, palOf[cid[i]]);
     var bigSize = Math.max(3, Math.round((3 + 12 * t) * scale)) | 1, fine = D > 140 ? 3 : 1;
@@ -1147,6 +1146,15 @@ var Colors = (function () {
     var P = new Uint8Array(n);
     for (i = 0; i < n; i++) { Z[i] = K[i] >> 6; P[i] = K[i] & 63; }
     var sw = swatchesOf(rgba, P, n, pal.length), labels = new Uint8Array(n);
+    var sl = sw.swatches.map(function (q) { return Core.rgbToLab(q.rgb[0], q.rgb[1], q.rgb[2]); }), to = [], kept = [], merged = false;
+    sw.swatches.map(function (_, q) { return q; }).sort(function (a, b) { return sw.swatches[b].percent - sw.swatches[a].percent; }).forEach(function (a) {
+      for (var q = 0; q < kept.length; q++) if (de2000(sl[a], sl[kept[q]]) < 2) { to[a] = q; merged = true; return; }
+      to[a] = kept.length; kept.push(a);
+    });
+    if (merged) {
+      for (i = 0; i < n; i++) { P[i] = to[sw.remap[P[i]]]; K[i] = Z[i] * 64 + P[i]; }
+      sw = swatchesOf(rgba, P, n, kept.length);
+    }
     for (i = 0; i < n; i++) labels[i] = sw.remap[P[i]];
     var L = sw.swatches.map(function (s) { return Core.rgbToLab(s.rgb[0], s.rgb[1], s.rgb[2])[0]; });
     var eyeCols = {}, dark = {};

@@ -11,7 +11,9 @@ function adapter() {
 function open(eps) {
   var opt = { executionProviders: eps, graphOptimizationLevel: 'all' };
   return ort.InferenceSession.create('models/lines.onnx', opt).then(function (net) {
-    return ort.InferenceSession.create('models/face.onnx', opt).then(function (det) { return [net, det]; });
+    return ort.InferenceSession.create('models/face.onnx', opt).then(function (det) {
+      return ort.InferenceSession.create('models/seg.onnx', opt).catch(function () { return null; }).then(function (seg) { return [net, det, seg]; });
+    });
   });
 }
 
@@ -25,7 +27,7 @@ function loadAi() {
     ep = gpu ? 'webgpu' : 'wasm';
     if (!gpu) return open(['wasm']);
     return open(['webgpu']).catch(function () { ep = 'wasm'; return open(['wasm']); });
-  }).then(function (s) { return { net: s[0], det: s[1] }; });
+  }).then(function (s) { return { net: s[0], det: s[1], seg: s[2] }; });
   ai.catch(function () { ai = null; });
   return ai;
 }
@@ -45,8 +47,10 @@ function analyse(m, s) {
     postMessage({ type: 'progress', kind: 'contour', id: m.id, text: 'Рисую линии…' });
     return Pipeline.maps(ort, s.net, m.rgba, m.w, m.h);
   }).then(function (maps) {
-    return Pipeline.faces(ort, s.det, m.rgba, m.w, m.h, maps[2].w, maps[2].h).catch(function () { return []; })
-      .then(function (faces) { return { maps: maps, faces: faces }; });
+    return Pipeline.faces(ort, s.det, m.rgba, m.w, m.h, maps[2].w, maps[2].h).catch(function () { return []; }).then(function (faces) {
+      var seg = s.seg ? Pipeline.seg(ort, s.seg, m.rgba, m.w, m.h).catch(function () { return null; }) : null;
+      return Promise.resolve(seg).then(function (sg) { return { maps: maps, faces: faces, seg: sg }; });
+    });
   });
   chain = job.catch(function () {});
   cache = { token: m.token, job: job };
@@ -63,14 +67,21 @@ function smart(m) {
     return {
       renders: steps.map(function (_, i) { return Lines.render(steps, fw, fh, i); }),
       steps: steps.map(function (s) { return { title: s.title, hint: s.hint, focus: s.focus || null }; }),
-      rw: fw, rh: fh, ai: true, faces: c.faces.length, ms: Date.now() - t0
+      rw: fw, rh: fh, ai: true, faces: c.faces.length, ms: Date.now() - t0,
+      zones: c.seg ? {
+        seg: c.seg.d.slice(), size: c.seg.size,
+        faces: c.faces.map(function (f) {
+          var sx = m.w / fw, sy = m.h / fh;
+          return { x: f.x * sx, y: f.y * sy, w: f.w * sx, h: f.h * sy, kps: f.kps.map(function (p) { return [p[0] * sx, p[1] * sy]; }) };
+        })
+      } : null
     };
   });
 }
 
 function send(m, r) {
   if (!r || m.id !== latest) return;
-  postMessage({ type: 'contour', id: m.id, renders: r.renders, steps: r.steps, rw: r.rw, rh: r.rh, ai: r.ai, faces: r.faces || 0, ms: r.ms || 0 },
+  postMessage({ type: 'contour', id: m.id, token: m.token, renders: r.renders, steps: r.steps, rw: r.rw, rh: r.rh, ai: r.ai, faces: r.faces || 0, ms: r.ms || 0, zones: r.zones || null },
     r.renders.map(function (x) { return x.buffer; }));
 }
 
@@ -86,8 +97,8 @@ onmessage = function (e) {
     return;
   }
   try {
-    var pal = Colors.build(m.rgba, m.w, m.h, m.k, m.simplify);
-    postMessage({ type: 'colors', id: m.id, pal: pal }, [pal.labels.buffer, pal.border.buffer]);
+    var pal = Colors.build(m.rgba, m.w, m.h, m.k, m.simplify, null, m.ai);
+    postMessage({ type: 'colors', id: m.id, pal: pal }, [pal.labels.buffer, pal.border.buffer].concat(pal.stepOf ? [pal.stepOf.buffer] : []));
   } catch (err) {
     postMessage({ type: 'error', kind: m.type, id: m.id, message: String((err && err.message) || err) });
   }

@@ -597,7 +597,7 @@ var Lines = (function () {
     return out;
   }
 
-  return { build: build, render: render };
+  return { build: build, render: render, ovals: ovals };
 })();
 
 var Faces = (function () {
@@ -640,7 +640,40 @@ var Faces = (function () {
     return { data: x, scale: scale };
   }
 
-  return { decode: decode, input: input };
+  function refine(rgba, w, h, faces) {
+    faces.forEach(function (f) {
+      var d = Math.hypot(f.kps[1][0] - f.kps[0][0], f.kps[1][1] - f.kps[0][1]);
+      if (!(d > 12)) return;
+      var R = Math.round(0.3 * d), b = Math.max(1, Math.round(0.05 * d));
+      [0, 1].forEach(function (j) {
+        var e = f.kps[j], cx = Math.round(e[0]), cy = Math.round(e[1]);
+        var x0 = Math.max(0, cx - R - b), y0 = Math.max(0, cy - R - b), x1 = Math.min(w - 1, cx + R + b), y1 = Math.min(h - 1, cy + R + b);
+        var bw = x1 - x0 + 1, bh = y1 - y0 + 1, I = new Float64Array((bw + 1) * (bh + 1)), x, y;
+        if (bw < 3 || bh < 3) return;
+        for (y = 0; y < bh; y++) {
+          var row = 0;
+          for (x = 0; x < bw; x++) {
+            var p = ((y0 + y) * w + x0 + x) * 4;
+            row += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+            I[(y + 1) * (bw + 1) + x + 1] = I[y * (bw + 1) + x + 1] + row;
+          }
+        }
+        var best = 1e9, bx = cx, by = cy;
+        for (y = Math.max(y0 + b, cy - R); y <= Math.min(y1 - b, cy + R); y++) for (x = Math.max(x0 + b, cx - R); x <= Math.min(x1 - b, cx + R); x++) {
+          var dd = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (R * R);
+          if (dd > 1) continue;
+          var ax = x - x0 - b, ay = y - y0 - b, bx2 = x - x0 + b + 1, by2 = y - y0 + b + 1;
+          var mean = (I[by2 * (bw + 1) + bx2] - I[ay * (bw + 1) + bx2] - I[by2 * (bw + 1) + ax] + I[ay * (bw + 1) + ax]) / ((2 * b + 1) * (2 * b + 1));
+          var sc = mean + 40 * dd;
+          if (sc < best) { best = sc; bx = x; by = y; }
+        }
+        e[0] = bx; e[1] = by;
+      });
+    });
+    return faces;
+  }
+
+  return { decode: decode, input: input, refine: refine };
 })();
 
 var Pipeline = (function () {
@@ -668,13 +701,20 @@ var Pipeline = (function () {
     var inp = Faces.input(Core.rgbFromRgba(rgba, w * h), w, h);
     return det.run({ input: new ort.Tensor('float32', inp.data, [1, 3, 640, 640]) }).then(function (res) {
       var sx = fw / w, sy = fh / h, min = 0.04 * Math.min(w, h);
-      return Faces.decode(res, inp.scale, 0.7).filter(function (f) { return f.w >= min; }).slice(0, 3).map(function (f) {
+      return Faces.refine(rgba, w, h, Faces.decode(res, inp.scale, 0.7).filter(function (f) { return f.w >= min; }).slice(0, 3)).map(function (f) {
         return { score: f.score, x: f.x * sx, y: f.y * sy, w: f.w * sx, h: f.h * sy, kps: f.kps.map(function (p) { return [p[0] * sx, p[1] * sy]; }) };
       });
     });
   }
 
-  return { maps: maps, faces: faces };
+  function seg(ort, net, rgba, w, h) {
+    var S = 256, sm = Core.resize3(Core.rgbFromRgba(rgba, w * h), w, h, S, S), x = new Float32Array(S * S * 3), feeds = {};
+    for (var i = 0; i < x.length; i++) x[i] = sm[i] / 127.5 - 1;
+    feeds[net.inputNames[0]] = new ort.Tensor('float32', x, [1, S, S, 3]);
+    return net.run(feeds).then(function (res) { return { d: res[net.outputNames[0]].data, size: S }; });
+  }
+
+  return { maps: maps, faces: faces, seg: seg };
 })();
 
 var Colors = (function () {
@@ -825,25 +865,28 @@ var Colors = (function () {
     for (var round = 0; round < 2; round++) {
       var cc = Core.components(null, w, h, false, labels), unknown = new Uint8Array(n), any = false, i;
       for (i = 0; i < n; i++) if (cc.stats[cc.lab[i] - 1].area < minArea) { unknown[i] = 1; any = true; }
-      if (!any) break;
-      var queue = new Int32Array(n), qh = 0, qt = 0, known = 0;
-      for (i = 0; i < n; i++) if (!unknown[i]) known++;
-      if (!known) break;
-      for (i = 0; i < n; i++) {
-        if (unknown[i]) continue;
-        var x = i % w, y = (i - x) / w;
-        if ((x > 0 && unknown[i - 1]) || (x < w - 1 && unknown[i + 1]) || (y > 0 && unknown[i - w]) || (y < h - 1 && unknown[i + w])) queue[qt++] = i;
-      }
-      while (qh < qt) {
-        var p = queue[qh++], px = p % w, py = (p - px) / w, nb = [];
-        if (px > 0) nb.push(p - 1); if (px < w - 1) nb.push(p + 1); if (py > 0) nb.push(p - w); if (py < h - 1) nb.push(p + w);
-        for (var q = 0; q < nb.length; q++) {
-          var j = nb[q];
-          if (unknown[j]) { unknown[j] = 0; labels[j] = labels[p]; queue[qt++] = j; }
-        }
-      }
+      if (!any || !fillFrom(labels, unknown, w, h)) break;
     }
     return labels;
+  }
+
+  function fillFrom(labels, unknown, w, h) {
+    var n = w * h, queue = new Int32Array(n), qh = 0, qt = 0, known = 0, i;
+    for (i = 0; i < n; i++) if (!unknown[i]) known++;
+    if (!known) return false;
+    for (i = 0; i < n; i++) {
+      if (unknown[i]) continue;
+      var x = i % w, y = (i - x) / w;
+      if ((x > 0 && unknown[i - 1]) || (x < w - 1 && unknown[i + 1]) || (y > 0 && unknown[i - w]) || (y < h - 1 && unknown[i + w])) queue[qt++] = i;
+    }
+    while (qh < qt) {
+      var p = queue[qh++], px = p % w, py = (p - px) / w;
+      for (var q = 0; q < 4; q++) {
+        var j = q === 0 ? (px > 0 ? p - 1 : -1) : q === 1 ? (px < w - 1 ? p + 1 : -1) : q === 2 ? (py > 0 ? p - w : -1) : (py < h - 1 ? p + w : -1);
+        if (j >= 0 && unknown[j]) { unknown[j] = 0; labels[j] = labels[p]; queue[qt++] = j; }
+      }
+    }
+    return true;
   }
 
   function borders(labels, w, h) {
@@ -855,7 +898,7 @@ var Colors = (function () {
     return b;
   }
 
-  function numbers(labels, w, h, count) {
+  function numbers(labels, w, h, count, minFor) {
     var n = w * h, seed = new Uint8Array(n), x, y, i;
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
       i = y * w + x;
@@ -868,35 +911,15 @@ var Colors = (function () {
     for (i = 0; i < n; i++) { var c = cc.lab[i]; if (d[i] > bestD[c]) { bestD[c] = d[i]; bestI[c] = i; } }
     var minR = Math.max(5, Math.max(w, h) / 160), out = [];
     for (c = 1; c <= cc.stats.length; c++) {
-      if (bestD[c] + 1 < minR) continue;
       var p = bestI[c], px = p % w;
+      if (bestD[c] + 1 < (minFor ? minFor(labels[p]) : minR)) continue;
       out.push([px, (p - px) / w, labels[p] + 1, bestD[c] + 1]);
     }
     return out;
   }
 
-  function build(rgba, w, h, k, simplify, progress) {
-    var n = w * h, scale = Math.max(w, h) / 1000, rgb = Core.rgbFromRgba(rgba, n), i, j, c;
-    var t = Math.pow(Math.max(0, Math.min(1, (simplify || 0) / 100)), 1.5);
-    var smooth = Core.dtFilter(rgb, w, h, (2.5 + 9 * t) * scale, 0.08 + 0.12 * t, 2 + Math.round(t));
-    if (progress) progress(0.25);
-    var lab = Core.labImage(smooth, n), rand = rng(7), m = Math.min(n, 60000), sample = new Float32Array(m * 3);
-    for (i = 0; i < m; i++) { var p = Math.floor(rand() * n); for (c = 0; c < 3; c++) sample[i * 3 + c] = lab[p * 3 + c]; }
-    k = Math.max(1, Math.min(k, m));
-    var centers = kmeans(sample, m, k, rand), labels = new Uint8Array(n);
-    for (i = 0; i < n; i++) {
-      var bi = 0, bd = 1e18;
-      for (j = 0; j < k; j++) {
-        var ex = lab[i * 3] - centers[j * 3], ey = lab[i * 3 + 1] - centers[j * 3 + 1], ez = lab[i * 3 + 2] - centers[j * 3 + 2];
-        var e = ex * ex + ey * ey + ez * ez;
-        if (e < bd) { bd = e; bi = j; }
-      }
-      labels[i] = bi;
-    }
-    if (progress) progress(0.5);
-    labels = modeFilter(labels, w, h, k, Math.max(3, Math.round((3 + 12 * t) * scale)) | 1);
-    labels = removeSpecks(labels, w, h, Math.max(6, Math.floor(n * (0.00003 + 0.0012 * t))));
-    if (progress) progress(0.75);
+  function swatchesOf(rgba, labels, n, k) {
+    var j, i;
     var hist = new Uint32Array(k * 4 * 256), counts = new Uint32Array(k);
     for (i = 0; i < n; i++) {
       var l = labels[i], base = l * 1024;
@@ -929,16 +952,263 @@ var Colors = (function () {
       var marks = SHADES[g.length] || g.map(function (_, i) { return 'оттенок ' + (i + 1); });
       g.forEach(function (s, i) { if (marks[i]) s.name = name + ' (' + marks[i] + ')'; });
     });
+    return { remap: remap, swatches: swatches };
+  }
+
+  function flat(rgba, w, h, k, simplify, progress) {
+    var n = w * h, scale = Math.max(w, h) / 1000, rgb = Core.rgbFromRgba(rgba, n), i, j, c;
+    var t = Math.pow(Math.max(0, Math.min(1, (simplify || 0) / 100)), 1.5);
+    var smooth = Core.dtFilter(rgb, w, h, (2.5 + 9 * t) * scale, 0.08 + 0.12 * t, 2 + Math.round(t));
+    if (progress) progress(0.25);
+    var lab = Core.labImage(smooth, n), rand = rng(7), m = Math.min(n, 60000), sample = new Float32Array(m * 3);
+    for (i = 0; i < m; i++) { var p = Math.floor(rand() * n); for (c = 0; c < 3; c++) sample[i * 3 + c] = lab[p * 3 + c]; }
+    k = Math.max(1, Math.min(k, m));
+    var centers = kmeans(sample, m, k, rand), labels = new Uint8Array(n);
+    for (i = 0; i < n; i++) {
+      var bi = 0, bd = 1e18;
+      for (j = 0; j < k; j++) {
+        var ex = lab[i * 3] - centers[j * 3], ey = lab[i * 3 + 1] - centers[j * 3 + 1], ez = lab[i * 3 + 2] - centers[j * 3 + 2];
+        var e = ex * ex + ey * ey + ez * ez;
+        if (e < bd) { bd = e; bi = j; }
+      }
+      labels[i] = bi;
+    }
+    if (progress) progress(0.5);
+    labels = modeFilter(labels, w, h, k, Math.max(3, Math.round((3 + 12 * t) * scale)) | 1);
+    labels = removeSpecks(labels, w, h, Math.max(6, Math.floor(n * (0.00003 + 0.0012 * t))));
+    if (progress) progress(0.75);
+    var sw = swatchesOf(rgba, labels, n, k), remap = sw.remap, swatches = sw.swatches;
     for (i = 0; i < n; i++) labels[i] = remap[labels[i]];
     return { labels: labels, swatches: swatches, border: borders(labels, w, h), numbers: numbers(labels, w, h, swatches.length), keep: Math.max(0, 1 - (simplify || 0) / 50) };
   }
 
-  function stepCount(pal) { return pal.swatches.length + 2; }
+
+  var SEG_ZONE = [0, 4, 2, 3, 1, 1];
+  var KINDS = [
+    { z: 0, t: 'Фон', h: 'Начинаем с фона — он лежит позади всего. Закрась области по номерам от светлых к тёмным, у края фигуры можно чуть заходить под неё' },
+    { z: 1, t: 'Одежда', h: 'Сначала общий тон одежды, потом тени в складках. Складки веди по форме ткани, светлые места оставь светлыми' },
+    { z: 2, t: 'Кожа: шея и руки', h: 'Положи основной тон кожи, потом тени: под подбородком, на сгибах, между пальцами. Переходы делай мягкими' },
+    { z: 3, t: 'Лицо', h: 'Тон лица: сначала светлые места (лоб, скулы, спинка носа), потом тени у висков, под носом и под нижней губой. Глаза и губы пока не трогай' },
+    { z: 4, t: 'Волосы', h: 'Волосы кладём прядями по направлению роста: сначала средний тон, потом тёмные пряди. Светлые блики оставь' },
+    { z: 5, t: 'Брови', h: 'Брови рисуй короткими штрихами по росту волосков: у переносицы гуще и шире, к кончику тоньше' },
+    { z: 6, part: 1, t: 'Глаза: белки и светлые места', h: 'Белки не делай чисто белыми, они чуть сероватые и в тени у век. Блик в зрачке оставь незакрашенным' },
+    { z: 6, part: 2, t: 'Глаза: радужка, зрачок, ресницы', h: 'Радужка — круг, верхнее веко прикрывает её край. Зрачок — тёмный круг в центре. Линия ресниц самая тёмная. Блик не трогай — с ним глаз оживёт' },
+    { z: 7, t: 'Губы', h: 'Верхняя губа обычно темнее нижней. Линия между губами самая тёмная, на нижней губе оставь светлый блик' }
+  ];
+
+  function zoneMap(seg, S, w, h) {
+    var n = w * h, z = new Uint8Array(n), best = new Float32Array(n).fill(-1e9), plane = new Float32Array(S * S), i;
+    for (var c = 0; c < 6; c++) {
+      for (i = 0; i < S * S; i++) plane[i] = seg[i * 6 + c];
+      var up = Core.resize1(plane, S, S, w, h);
+      for (i = 0; i < n; i++) if (up[i] > best[i]) { best[i] = up[i]; z[i] = SEG_ZONE[c]; }
+    }
+    return z;
+  }
+
+  function faceZones(faces, w, h) {
+    var eyes = [], brows = [], lips = [], D = 0;
+    (faces || []).forEach(function (f) {
+      var e0 = f.kps[0], e1 = f.kps[1], m0 = f.kps[3], m1 = f.kps[4];
+      var d = Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) || f.w * 0.4;
+      var u = [(e1[0] - e0[0]) / d, (e1[1] - e0[1]) / d], v = [-u[1], u[0]];
+      var mid = [(e0[0] + e1[0]) / 2, (e0[1] + e1[1]) / 2], mo = [(m0[0] + m1[0]) / 2, (m0[1] + m1[1]) / 2];
+      if ((mo[0] - mid[0]) * v[0] + (mo[1] - mid[1]) * v[1] < 0) v = [-v[0], -v[1]];
+      var at = function (p, a, b) { return [p[0] + u[0] * a + v[0] * b, p[1] + u[1] * a + v[1] * b]; };
+      [e0, e1].forEach(function (e, j) {
+        eyes.push({ c: at(e, 0, -0.02 * d), rx: 0.26 * d, ry: 0.15 * d, u: u });
+        brows.push({ c: at(e, (j ? 1 : -1) * 0.04 * d, -0.37 * d), rx: 0.33 * d, ry: 0.13 * d, u: u });
+      });
+      lips.push({ c: at(mo, 0, 0.02 * d), rx: Math.hypot(m1[0] - m0[0], m1[1] - m0[1]) / 2 + 0.08 * d, ry: 0.18 * d, u: u });
+      D = Math.max(D, d);
+    });
+    return { any: eyes.length > 0, d: D, eyes: Lines.ovals(eyes, w, h), brows: Lines.ovals(brows, w, h), lips: Lines.ovals(lips, w, h) };
+  }
+
+  function zoneMode(K, w, h, z, size) {
+    if (size < 3) return;
+    var n = w * h, x0 = w, y0 = h, x1 = -1, y1 = -1, keys = {}, i, x, y;
+    for (i = 0; i < n; i++) if (K[i] >> 6 === z) {
+      x = i % w; y = (i - x) / w;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      keys[K[i]] = 1;
+    }
+    var list = Object.keys(keys).map(Number);
+    if (x1 < 0 || list.length < 2) return;
+    var bw = x1 - x0 + 1, bh = y1 - y0 + 1, r = size >> 1, best = new Float32Array(bw * bh).fill(-1), out = new Uint16Array(bw * bh), tmp = new Float32Array(bw * bh);
+    list.forEach(function (key) {
+      var s, t;
+      for (y = 0; y < bh; y++) {
+        var row = (y + y0) * w + x0;
+        s = 0;
+        for (x = 0; x <= r && x < bw; x++) if (K[row + x] === key) s++;
+        for (x = 0; x < bw; x++) {
+          tmp[y * bw + x] = s;
+          if (x + r + 1 < bw && K[row + x + r + 1] === key) s++;
+          if (x - r >= 0 && K[row + x - r] === key) s--;
+        }
+      }
+      for (x = 0; x < bw; x++) {
+        t = 0;
+        for (y = 0; y <= r && y < bh; y++) t += tmp[y * bw + x];
+        for (y = 0; y < bh; y++) {
+          var q = y * bw + x;
+          if (t > best[q]) { best[q] = t; out[q] = key; }
+          if (y + r + 1 < bh) t += tmp[(y + r + 1) * bw + x];
+          if (y - r >= 0) t -= tmp[(y - r) * bw + x];
+        }
+      }
+    });
+    for (y = 0; y < bh; y++) for (x = 0; x < bw; x++) {
+      i = (y + y0) * w + x + x0;
+      if (K[i] >> 6 === z && best[y * bw + x] > 0) K[i] = out[y * bw + x];
+    }
+  }
+
+  function zoneSpecks(K, w, h, minFor) {
+    for (var round = 0; round < 2; round++) {
+      var cc = Core.components(null, w, h, false, K), unknown = new Uint8Array(w * h), any = false;
+      for (var i = 0; i < K.length; i++) if (cc.stats[cc.lab[i] - 1].area < minFor(K[i] >> 6)) { unknown[i] = 1; any = true; }
+      if (!any || !fillFrom(K, unknown, w, h)) break;
+    }
+  }
+
+  function zoned(rgba, w, h, k, simplify, ai) {
+    var n = w * h, scale = Math.max(w, h) / 1000, i, j, c, z;
+    var Z = zoneMap(ai.seg, ai.size, w, h), cnt = new Uint32Array(8);
+    for (i = 0; i < n; i++) cnt[Z[i]]++;
+    if (n - cnt[0] < n * 0.03) return null;
+    var tiny = new Uint8Array(n), anyTiny = false;
+    for (i = 0; i < n; i++) if (cnt[Z[i]] < n * 0.002) { tiny[i] = 1; anyTiny = true; }
+    if (anyTiny && !fillFrom(Z, tiny, w, h)) return null;
+    var fz = faceZones(ai.faces, w, h), D = fz.d;
+    if (fz.any) for (i = 0; i < n; i++) {
+      z = Z[i];
+      if (fz.eyes[i] && z >= 2) Z[i] = 6;
+      else if (fz.brows[i] && (z === 3 || z === 4)) Z[i] = 5;
+      else if (fz.lips[i] && z === 3) Z[i] = 7;
+    }
+    cnt.fill(0);
+    for (i = 0; i < n; i++) cnt[Z[i]]++;
+    var t = Math.pow(Math.max(0, Math.min(1, (simplify || 0) / 100)), 1.5);
+    var smooth = Core.dtFilter(Core.rgbFromRgba(rgba, n), w, h, (2.5 + 9 * t) * scale, 0.08 + 0.12 * t, 2 + Math.round(t));
+    var lab = Core.labImage(smooth, n), raw = Core.labImage(Core.rgbFromRgba(rgba, n), n), rand = rng(7);
+    var start = new Uint32Array(9), pos = new Uint32Array(8), idx = new Int32Array(n);
+    for (z = 0; z < 8; z++) start[z + 1] = start[z] + cnt[z];
+    for (i = 0; i < n; i++) { z = Z[i]; idx[start[z] + pos[z]++] = i; }
+    var big = [0, 1, 2, 3, 4].filter(function (q) { return cnt[q] > 0; }), wsum = 0, kz = [0, 0, 0, 0, 0, 2, 5, 3], wz = [0.7, 0.9, 1, 2.2, 1.1];
+    big.forEach(function (q) { wsum += wz[q] * Math.sqrt(cnt[q]); });
+    big.forEach(function (q) { kz[q] = Math.max(q === 3 ? 4 : 2, Math.round(Math.max(4, k) * wz[q] * Math.sqrt(cnt[q]) / wsum)); });
+    var centers = [], czone = [], ccount = [], cid = new Int16Array(n);
+    for (z = 0; z < 8; z++) {
+      if (!cnt[z]) continue;
+      var m = Math.min(cnt[z], 20000), sample = new Float32Array(m * 3), src = z >= 5 ? raw : lab;
+      for (i = 0; i < m; i++) { var p = idx[start[z] + Math.floor(rand() * cnt[z])]; for (c = 0; c < 3; c++) sample[i * 3 + c] = src[p * 3 + c]; }
+      var kk = Math.max(1, Math.min(kz[z], m)), cen = kmeans(sample, m, kk, rand), base = centers.length;
+      for (j = 0; j < kk; j++) { centers.push([cen[j * 3], cen[j * 3 + 1], cen[j * 3 + 2]]); czone.push(z); ccount.push(0); }
+      for (var q = start[z]; q < start[z + 1]; q++) {
+        var pi = idx[q], bi = 0, bd = 1e18;
+        for (j = 0; j < kk; j++) {
+          var ex = src[pi * 3] - cen[j * 3], ey = src[pi * 3 + 1] - cen[j * 3 + 1], ez = src[pi * 3 + 2] - cen[j * 3 + 2], e = ex * ex + ey * ey + ez * ez;
+          if (e < bd) { bd = e; bi = j; }
+        }
+        cid[pi] = base + bi; ccount[base + bi]++;
+      }
+    }
+    var faceC = [];
+    centers.forEach(function (cc, ci) { if (czone[ci] === 3) faceC.push(ci); });
+    var moveTo = centers.map(function (cc, ci) {
+      var thr = { 5: 6, 6: 5, 7: 4 }[czone[ci]];
+      if (!thr || !faceC.length) return -1;
+      var bi = -1, bd = thr;
+      faceC.forEach(function (fc) {
+        if (ccount[fc] < cnt[3] * 0.15) return;
+        var d = de2000(cc, centers[fc]);
+        if (d < bd) { bd = d; bi = fc; }
+      });
+      return bi;
+    });
+    for (i = 0; i < n; i++) { var mv = moveTo[cid[i]]; if (mv >= 0) { ccount[cid[i]]--; cid[i] = mv; ccount[mv]++; Z[i] = 3; } }
+    var palOf = new Int16Array(centers.length).fill(-1), pal = [];
+    centers.map(function (_, ci) { return ci; }).sort(function (a, b) { return ccount[b] - ccount[a]; }).forEach(function (ci) {
+      if (!ccount[ci]) return;
+      for (var pj = 0; pj < pal.length; pj++) if (de2000(centers[ci], pal[pj]) < 2.5) { palOf[ci] = pj; return; }
+      if (pal.length < 63) { palOf[ci] = pal.length; pal.push(centers[ci]); return; }
+      var bj = 0, bd = 1e9;
+      for (pj = 0; pj < pal.length; pj++) { var d = de2000(centers[ci], pal[pj]); if (d < bd) { bd = d; bj = pj; } }
+      palOf[ci] = bj;
+    });
+    var K = new Uint16Array(n);
+    for (i = 0; i < n; i++) K[i] = Z[i] * 64 + Math.max(0, palOf[cid[i]]);
+    var bigSize = Math.max(3, Math.round((3 + 12 * t) * scale)) | 1, fine = D > 140 ? 3 : 1;
+    for (z = 0; z < 8; z++) zoneMode(K, w, h, z, z >= 5 ? fine : bigSize);
+    var bigMin = Math.max(6, Math.floor(n * (0.00003 + 0.0012 * t))), fineMin = Math.max(2, Math.floor(D * D * (0.00025 + 0.004 * t)));
+    zoneSpecks(K, w, h, function (q) { return q >= 5 ? fineMin : bigMin; });
+    var P = new Uint8Array(n);
+    for (i = 0; i < n; i++) { Z[i] = K[i] >> 6; P[i] = K[i] & 63; }
+    var sw = swatchesOf(rgba, P, n, pal.length), labels = new Uint8Array(n);
+    for (i = 0; i < n; i++) labels[i] = sw.remap[P[i]];
+    var L = sw.swatches.map(function (s) { return Core.rgbToLab(s.rgb[0], s.rgb[1], s.rgb[2])[0]; });
+    var eyeCols = {}, dark = {};
+    for (i = 0; i < n; i++) if (Z[i] === 6) eyeCols[labels[i]] = 1;
+    var eyeList = Object.keys(eyeCols).map(Number).sort(function (a, b) { return L[a] - L[b]; });
+    if (eyeList.length > 1) eyeList.forEach(function (e, q) { if (q === 0 || L[e] < 35) dark[e] = 1; });
+    var stepOf = new Uint8Array(n), steps = [{ kind: 'scheme' }], kindOf = function (i) { var q = Z[i]; return q < 6 ? q : q === 6 ? (dark[labels[i]] ? 7 : 6) : 8; };
+    var kc = new Uint32Array(9);
+    for (i = 0; i < n; i++) kc[kindOf(i)]++;
+    var stepFor = new Int16Array(9).fill(-1), prevStep = -1;
+    KINDS.forEach(function (kd, q) {
+      if (!kc[q]) return;
+      if (kd.z < 5 && kc[q] < n * 0.0005 && prevStep > 0) { stepFor[q] = prevStep; return; }
+      stepFor[q] = prevStep = steps.length;
+      steps.push({ kind: 'zone', title: kd.t, hint: kd.h, z: kd.z, colors: [], x0: w, y0: h, x1: 0, y1: 0 });
+    });
+    KINDS.forEach(function (kd, q) { if (stepFor[q] < 0) stepFor[q] = Math.max(1, prevStep); });
+    var used = steps.map(function () { return {}; });
+    for (i = 0; i < n; i++) {
+      var si = stepFor[kindOf(i)], st = steps[si];
+      stepOf[i] = si; used[si][labels[i]] = 1;
+      var x = i % w, y = (i - x) / w;
+      if (x < st.x0) st.x0 = x; if (x > st.x1) st.x1 = x; if (y < st.y0) st.y0 = y; if (y > st.y1) st.y1 = y;
+    }
+    steps.forEach(function (st, si) {
+      if (st.kind !== 'zone') return;
+      st.colors = Object.keys(used[si]).map(Number).sort(function (a, b) { return a - b; });
+      st.focus = st.z >= 3 && st.z !== 4 ? focusBox(st, w, h) : null;
+      delete st.x0; delete st.y0; delete st.x1; delete st.y1;
+    });
+    steps.push({ kind: 'done' });
+    var border = new Uint8Array(n);
+    for (var yy = 0; yy < h; yy++) for (var xx = 0; xx < w; xx++) {
+      i = yy * w + xx;
+      if ((xx > 0 && K[i] !== K[i - 1]) || (yy > 0 && K[i] !== K[i - w])) border[i] = 1;
+    }
+    var nums = numbers(K, w, h, 0, function (key) { return (key >> 6) >= 5 ? Math.max(2.5, D * 0.035) : Math.max(5, Math.max(w, h) / 160); })
+      .map(function (nb) { var p = nb[1] * w + nb[0]; return [nb[0], nb[1], labels[p] + 1, nb[3], stepOf[p]]; });
+    return { labels: labels, swatches: sw.swatches, border: border, numbers: nums, keep: Math.max(0, 1 - (simplify || 0) / 50), steps: steps, stepOf: stepOf };
+  }
+
+  function focusBox(st, w, h) {
+    var bw = st.x1 - st.x0 + 1, bh = st.y1 - st.y0 + 1, cx = (st.x0 + st.x1) / 2, cy = (st.y0 + st.y1) / 2;
+    var sw = Math.max(bw * 1.7, w * 0.18), sh = Math.max(bh * 1.7, h * 0.18);
+    return [Math.max(0, (cx - sw / 2) / w), Math.max(0, (cy - sh / 2) / h), Math.min(1, (cx + sw / 2) / w), Math.min(1, (cy + sh / 2) / h)];
+  }
+
+  function build(rgba, w, h, k, simplify, progress, ai) {
+    var z = ai && ai.seg ? zoned(rgba, w, h, k, simplify, ai) : null;
+    return z || flat(rgba, w, h, k, simplify, progress);
+  }
+
+  function stepCount(pal) { return pal.steps ? pal.steps.length : pal.swatches.length + 2; }
 
   function stepTitle(pal, step) {
     var last = stepCount(pal) - 1;
-    if (step === 0) return ['Схема', 'Раскраска по номерам: номер в области = номер цвета в палитре. Начинай со светлых цветов, тёмные клади в конце'];
+    if (step === 0) return ['Схема', pal.steps ? 'Раскраска по номерам: номер в области = номер цвета в палитре. Пойдём по частям: фон, одежда, кожа, лицо, волосы, а глаза и губы в конце' : 'Раскраска по номерам: номер в области = номер цвета в палитре. Начинай со светлых цветов, тёмные клади в конце'];
     if (step === last) return ['Готово', 'Так выглядит готовая работа. Сравни со своей и при желании добавь блики и тени поверх'];
+    if (pal.steps) {
+      var st = pal.steps[step];
+      return [st.title, st.hint + '. Цвета: ' + st.colors.map(function (c) { return c + 1; }).join(', ')];
+    }
     var tip = 'Закрась все области этого цвета. Сначала обведи границу аккуратно, потом заполни середину';
     if (step === 1) tip = 'Начинаем с самого светлого. Светлый цвет легко перекрыть тёмным, а наоборот сложно';
     else if (step === last - 1) tip = 'Самый тёмный цвет кладём последним, он делает рисунок объёмным. Не торопись у краёв';
@@ -946,7 +1216,25 @@ var Colors = (function () {
     return [name.charAt(0).toUpperCase() + name.slice(1), tip];
   }
 
+  function renderZoned(pal, w, h, step, rgba) {
+    var n = w * h, out = new Uint8ClampedArray(n * 4), labels = pal.labels, border = pal.border, sw = pal.swatches, so = pal.stepOf;
+    var keep = rgba ? pal.keep : 0, i, p, mask = new Uint8Array(n);
+    for (i = 0; i < n; i++) if (so[i] === step) mask[i] = 1;
+    var ring = Core.dilateBox(mask, w, h, Math.max(3, Math.round(3 * Math.max(w, h) / 1000)) | 1);
+    for (i = 0; i < n; i++) {
+      p = i * 4;
+      if (ring[i] && !mask[i]) { out[p] = 255; out[p + 1] = 110; out[p + 2] = 40; }
+      else if (so[i] <= step) {
+        var c = sw[labels[i]].rgb, q = i * 4;
+        out[p] = c[0] + keep * (rgba ? rgba[q] - c[0] : 0); out[p + 1] = c[1] + keep * (rgba ? rgba[q + 1] - c[1] : 0); out[p + 2] = c[2] + keep * (rgba ? rgba[q + 2] - c[2] : 0);
+      } else { var v = border[i] ? 175 : 250; out[p] = v; out[p + 1] = v; out[p + 2] = v; }
+      out[p + 3] = 255;
+    }
+    return out;
+  }
+
   function render(pal, w, h, step, rgba) {
+    if (pal.steps && step > 0 && step < pal.steps.length - 1) return renderZoned(pal, w, h, step, rgba);
     var n = w * h, out = new Uint8ClampedArray(n * 4), labels = pal.labels, border = pal.border, sw = pal.swatches;
     var last = stepCount(pal) - 1, i, p, col, keep = rgba ? pal.keep : 0, px = [0, 0, 0];
     function color(i) {

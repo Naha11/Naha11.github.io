@@ -156,12 +156,12 @@
     c2.drawImage(cur, 0, 0, w, h);
     S.orig = cv; S.w = w; S.h = h; S.token++;
     S.rgba = new Uint8Array(c2.getImageData(0, 0, w, h).data.buffer);
-    S.contour = null; S.pal = null; S.step = { contour: 0, colors: 0 };
+    S.contour = null; S.pal = null; S.ai = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
     S.layer.width = 0;
     document.body.classList.add('loaded');
     if (innerWidth < 900) setSheet(true);
     $('palette').innerHTML = '';
-    run('contour'); run('colors');
+    run('contour');
     refresh();
     fit();
   }
@@ -182,7 +182,7 @@
     var id = ++S.ids[kind], wk = worker(kind), copy = S.rgba.slice();
     S.busy[kind] = true;
     busy();
-    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value }, [copy.buffer]);
+    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value, ai: kind === 'colors' ? S.ai : null }, [copy.buffer]);
   }
 
   function busy(text) {
@@ -202,6 +202,7 @@
     if (kind === 'contour') {
       S.contour = { renders: m.renders, steps: m.steps, rw: m.rw, rh: m.rh };
       console.log('contour', m.ai ? 'ai' : 'plain', 'faces', m.faces, 'ms', m.ms);
+      if (S.colorsFor !== S.token) { S.colorsFor = S.token; S.ai = m.zones || null; run('colors'); }
     } else { S.pal = m.pal; fillPalette(); }
     S.step[kind] = Math.min(S.step[kind], count(kind) - 1);
     if (kind === S.mode) refresh();
@@ -233,13 +234,15 @@
     }
     data = Colors.render(S.pal, S.w, S.h, i, S.rgba);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
-    if (mode === 'colors' && i === 0) {
+    var zoned = !!S.pal.steps, last = count('colors') - 1;
+    if (i === 0 || (zoned && i < last)) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
-      c2.fillStyle = '#5a5a5a';
       c2.textAlign = 'center';
       c2.textBaseline = 'middle';
       S.pal.numbers.forEach(function (nb) {
-        var px = Math.round(Math.min(14, Math.max(8, nb[3] * 0.95)) * f);
+        if (i > 0 && nb[4] !== i) return;
+        var px = Math.round(Math.min(14, Math.max(zoned ? 3 : 8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
+        c2.fillStyle = i === 0 ? '#5a5a5a' : 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 120 ? '#2a2a2a' : '#eeeeee';
         c2.font = '600 ' + px + 'px system-ui, sans-serif';
         c2.fillText(String(nb[2]), nb[0], nb[1] + 0.5);
       });
@@ -255,7 +258,10 @@
       row.className = 'pal';
       row.innerHTML = '<span class="n">' + (i + 1) + '</span><i style="background:' + sw.hex + '"></i><div><b></b><span>' + sw.hex + ' · ' + sw.percent.toFixed(1) + '%</span></div>';
       row.querySelector('b').textContent = sw.name;
-      row.addEventListener('click', function () { goto(i + 1); });
+      row.addEventListener('click', function () {
+        if (!S.pal.steps) { goto(i + 1); return; }
+        for (var q = 1; q < S.pal.steps.length - 1; q++) if (S.pal.steps[q].colors.indexOf(i) >= 0) { goto(q); return; }
+      });
       box.appendChild(row);
     });
   }
@@ -293,7 +299,8 @@
       dot.dataset.i = d;
       dots.appendChild(dot);
     }
-    var sw = !contour && i > 0 && i < n - 1 ? S.pal.swatches[i - 1] : null;
+    var zst = !contour && S.pal.steps && i > 0 && i < n - 1 ? S.pal.steps[i] : null;
+    var sw = !contour && !S.pal.steps && i > 0 && i < n - 1 ? S.pal.swatches[i - 1] : null;
     $('chip').classList.toggle('hidden', !sw);
     if (sw) {
       $('chipColor').style.background = sw.hex;
@@ -301,12 +308,13 @@
       $('chipPct').textContent = sw.percent.toFixed(1) + '% рисунка';
     }
     Array.prototype.forEach.call(document.querySelectorAll('.pal'), function (row, idx) {
-      row.classList.toggle('on', !!sw && idx === i - 1);
-      if (sw && idx === i - 1 && !sheet.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
+      var on = zst ? zst.colors.indexOf(idx) >= 0 : !!sw && idx === i - 1;
+      row.classList.toggle('on', on);
+      if (on && (!zst || idx === zst.colors[0]) && !sheet.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
     });
     S.layer = renderStep(mode, i);
     S.layerOpaque = !contour;
-    var focus = contour ? S.contour.steps[i].focus : null;
+    var focus = contour ? S.contour.steps[i].focus : zst ? zst.focus : null;
     if (!S.camera && focus && (S.fitted || S.focused)) zoomTo(focus);
     else if (!S.camera && S.focused) fit();
     else draw();

@@ -352,7 +352,23 @@
     return Colors.stepTitle(S.pal, i);
   }
 
-  function renderStep(mode, i) {
+  function camColors(i) {
+    var w = S.w, h = S.h, n = w * h, out = new Uint8ClampedArray(n * 4), L = S.pal.labels, sw = S.pal.swatches, k, p;
+    var sc = S.quad ? Math.hypot(S.quad[1][0] - S.quad[0][0], S.quad[1][1] - S.quad[0][1]) / w : S.view.s;
+    var r = Math.max(1, Math.round(1.2 / Math.max(0.05, sc))), src = new Uint8Array(n), col = null;
+    if (i === 0) { for (k = 0; k < n; k++) if (S.pal.border[k]) src[k] = 1; }
+    else { col = sw[i - 1].rgb; for (k = 0; k < n; k++) if (L[k] === i - 1) src[k] = 1; }
+    var inner = Core.dilateBox(src, w, h, 2 * r + 1), outer = Core.dilateBox(src, w, h, 4 * r + 1);
+    for (k = 0; k < n; k++) {
+      p = k * 4;
+      if (col && src[k]) { out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; out[p + 3] = 110; }
+      else if (inner[k]) { out[p] = out[p + 1] = out[p + 2] = 25; out[p + 3] = 255; }
+      else if (outer[k]) { out[p] = out[p + 1] = out[p + 2] = 245; out[p + 3] = 230; }
+    }
+    return out;
+  }
+
+  function renderStep(mode, i, cam) {
     var cv = document.createElement('canvas');
     cv.width = S.w; cv.height = S.h;
     var c2 = cv.getContext('2d'), data;
@@ -366,7 +382,7 @@
       c2.drawImage(tmp, 0, 0, S.w, S.h);
       return cv;
     }
-    data = Colors.render(S.pal, S.w, S.h, i);
+    data = cam && i < count('colors') - 1 ? camColors(i) : Colors.render(S.pal, S.w, S.h, i);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
     if (i === 0) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
@@ -374,8 +390,10 @@
       c2.textBaseline = 'middle';
       S.pal.numbers.forEach(function (nb) {
         var px = Math.round(Math.min(14, Math.max(8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
-        c2.fillStyle = i === 0 ? '#5a5a5a' : 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 120 ? '#2a2a2a' : '#eeeeee';
+        c2.fillStyle = cam ? '#111' : '#5a5a5a';
+        c2.strokeStyle = 'rgba(255,255,255,0.9)';
         c2.font = '600 ' + px + 'px system-ui, sans-serif';
+        if (cam) { c2.lineWidth = Math.max(2, px / 4); c2.strokeText(String(nb[2]), nb[0], nb[1] + 0.5); }
         c2.fillText(String(nb[2]), nb[0], nb[1] + 0.5);
       });
     }
@@ -440,8 +458,9 @@
       row.classList.toggle('on', on);
       if (on && !sheet.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
     });
-    S.layer = renderStep(mode, i);
-    S.layerOpaque = !contour;
+    var cam = S.camera && !contour && i < n - 1;
+    S.layer = renderStep(mode, i, cam);
+    S.layerOpaque = !contour && !cam;
     var focus = contour ? S.contour.steps[i].focus : null;
     if (!S.camera && focus && (S.fitted || S.focused)) zoomTo(focus);
     else if (!S.camera && S.focused) fit();
@@ -589,6 +608,7 @@
         document.body.classList.add('camera');
         setSheet(true);
         fit();
+        refresh();
         keepAwake();
         torchUi();
         backCams().then(function (c) { S.cams = c; $('camSwitch').classList.toggle('hidden', c.length < 2); });
@@ -648,6 +668,7 @@
     document.body.classList.remove('camera');
     if (S.wake) { S.wake.release().catch(function () {}); S.wake = null; }
     fit();
+    refresh();
   }
 
   function keepAwake() {
@@ -817,6 +838,7 @@
     if (S.pin) {
       S.pin = false;
       toast('Рисунок растянут по углам холста. Двойное касание сбросит углы', 3000);
+      if (S.mode === 'colors') refresh();
     } else {
       if (!S.quad) S.quad = startQuad();
       S.pin = true;

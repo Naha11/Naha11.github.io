@@ -962,73 +962,47 @@ var Colors = (function () {
     return labels;
   }
 
-  function labOf(rgba, w, h) {
+  function smoothLab(rgba, w, h) {
     var n = w * h, scale = Math.max(w, h) / 1000;
-    return Core.labImage(Core.dtFilter(Core.rgbFromRgba(rgba, n), w, h, 2.5 * scale, 0.08, 2), n);
+    return Core.labImage(Core.dtFilter(Core.rgbFromRgba(rgba, n), w, h, 9 * scale, 0.18, 3), n);
   }
 
-  function build(rgba, w, h, k, detail, progress, ref) {
+  function build(rgba, w, h, k, progress, ref) {
     var n = w * h, scale = Math.max(w, h) / 1000, i, c;
-    var d = Math.max(0, Math.min(1, (detail === undefined ? 50 : detail) / 100));
-    var lab = labOf(rgba, w, h), src = ref ? labOf(ref.rgba, ref.w, ref.h) : lab, sn = ref ? ref.w * ref.h : n;
+    var lab = smoothLab(rgba, w, h), src = ref ? smoothLab(ref.rgba, ref.w, ref.h) : lab, sn = ref ? ref.w * ref.h : n;
     if (progress) progress(0.25);
-    var rand = rng(7), m = Math.min(sn, 60000), sample = new Float32Array(m * 3);
+    var rand = rng(7), m = Math.min(sn, 30000), sample = new Float32Array(m * 3);
     for (i = 0; i < m; i++) { var p = Math.floor(rand() * sn); for (c = 0; c < 3; c++) sample[i * 3 + c] = src[p * 3 + c]; }
     k = Math.max(1, Math.min(k, m));
-    var centers = kmeans(sample, m, k, rand), fine = nearest(lab, n, centers, k);
+    var centers = kmeans(sample, m, k, rand), labels = nearest(lab, n, centers, k);
     if (progress) progress(0.5);
-    var baseMin = Math.max(40, Math.floor(n * 0.001)), fineMin = Math.max(6, Math.floor(baseMin * Math.pow(0.002, d)));
-    fine = modeFilter(fine, w, h, k, Math.max(3, Math.round((2 + 6 * (1 - d)) * scale)) | 1);
-    fine = removeSpecks(fine, w, h, fineMin);
-    var base = removeSpecks(fine.slice(), w, h, baseMin);
+    labels = modeFilter(labels, w, h, k, Math.max(3, Math.round(11 * scale)) | 1);
+    labels = removeSpecks(labels, w, h, Math.max(30, Math.floor(n * 0.0007)));
     if (progress) progress(0.75);
-    var sw = ref ? shared(ref, src, centers, k, fine, n) : swatchesOf(rgba, fine, n, k), remap = sw.remap, mask = new Uint8Array(n), any = 0, dl = new Uint8Array(n);
-    for (i = 0; i < n; i++) {
-      fine[i] = remap[fine[i]]; base[i] = remap[base[i]];
-      if (fine[i] !== base[i]) { mask[i] = 1; any++; dl[i] = fine[i]; } else dl[i] = 255;
-    }
-    var hasDetail = any > n * 0.0005, dmin = Math.max(3, Math.max(w, h) / 320);
-    return {
-      labels: base, fine: fine, detail: hasDetail ? mask : null, swatches: sw.swatches,
-      border: borders(base, w, h),
-      numbers: numbers(base, w, h, sw.swatches.length),
-      dnumbers: hasDetail ? numbers(dl, w, h, 0, function (l) { return l === 255 ? 1e9 : dmin; }) : []
-    };
+    var sw = ref ? shared(ref, src, centers, k, labels, n) : swatchesOf(rgba, labels, n, k);
+    for (i = 0; i < n; i++) labels[i] = sw.remap[labels[i]];
+    return { labels: labels, swatches: sw.swatches, border: borders(labels, w, h), numbers: numbers(labels, w, h, sw.swatches.length) };
   }
 
-  function shared(ref, src, centers, k, fine, n) {
+  function shared(ref, src, centers, k, labels, n) {
     var rn = ref.w * ref.h, sw = swatchesOf(ref.rgba, nearest(src, rn, centers, k), rn, k), cnt = new Uint32Array(k), i;
-    for (i = 0; i < n; i++) cnt[sw.remap[fine[i]]]++;
+    for (i = 0; i < n; i++) cnt[sw.remap[labels[i]]]++;
     sw.swatches.forEach(function (s, j) { s.percent = cnt[j] / n * 100; });
     return sw;
   }
 
-  function stepCount(pal) { return pal.swatches.length + 2 + (pal.detail ? 1 : 0); }
-
-  function detailStep(pal) { return pal.detail ? pal.swatches.length + 1 : -1; }
+  function stepCount(pal) { return pal.swatches.length + 2; }
 
   function stepTitle(pal, step) {
-    var last = stepCount(pal) - 1, k = pal.swatches.length;
-    if (step === 0) return ['Схема', 'Раскраска по номерам: номер в области = номер цвета в палитре. Сначала крупные области в ' + k + ' ' + plural(k) + ' от светлого к тёмному' + (pal.detail ? ', мелкие детали отдельным шагом в конце' : '')];
+    var last = stepCount(pal) - 1;
+    if (step === 0) return ['Схема', 'Раскраска по номерам: номер в области = номер цвета в палитре. Начинай со светлых цветов, тёмные клади в конце'];
     if (step === last) return ['Готово', 'Так выглядит готовая работа. Сравни со своей и при желании добавь блики и тени поверх'];
-    if (step === detailStep(pal)) return ['Детализация', 'Крупные области готовы. Теперь мелкие детали теми же цветами: блики, тени, глаза, пряди. Возьми тонкую кисть, номер в детали = номер цвета'];
-    var tip = 'Закрась все крупные области этого цвета. Сначала обведи границу аккуратно, потом заполни середину';
+    var tip = 'Закрась все области этого цвета. Сначала обведи границу аккуратно, потом заполни середину';
     if (step === 1) tip = 'Начинаем с самого светлого. Светлый цвет легко перекрыть тёмным, а наоборот сложно';
-    else if (step === k) tip = 'Самый тёмный цвет кладём последним среди крупных, он делает рисунок объёмным. Не торопись у краёв';
+    else if (step === last - 1) tip = 'Самый тёмный цвет кладём последним, он делает рисунок объёмным. Не торопись у краёв';
     var s = pal.swatches[step - 1], name = s.name;
     if (!(s.percent > 0)) tip = 'В этой части этого цвета нет, переходи к следующему шагу';
     return [name.charAt(0).toUpperCase() + name.slice(1), tip];
-  }
-
-  function plural(k) {
-    var a = k % 10, b = k % 100;
-    return a === 1 && b !== 11 ? 'цвет' : a >= 2 && a <= 4 && (b < 12 || b > 14) ? 'цвета' : 'цветов';
-  }
-
-  function wash(out, p, c, border) {
-    var r = c[0] * 0.28 + 214 * 0.72, g = c[1] * 0.28 + 214 * 0.72, b = c[2] * 0.28 + 214 * 0.72;
-    if (border) { r = r * 0.6 + 60; g = g * 0.6 + 60; b = b * 0.6 + 60; }
-    out[p] = r; out[p + 1] = g; out[p + 2] = b;
   }
 
   function render(pal, w, h, step) {
@@ -1038,46 +1012,30 @@ var Colors = (function () {
       for (i = 0; i < n; i++) {
         p = i * 4;
         if (step === 0) { var v = border[i] ? 150 : 255; out[p] = v; out[p + 1] = v; out[p + 2] = v; }
-        else { col = sw[pal.fine[i]].rgb; out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
+        else { col = sw[labels[i]].rgb; out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
         out[p + 3] = 255;
       }
       return out;
     }
-    var mask = new Uint8Array(n), ring, edge;
-    if (step === detailStep(pal)) {
-      var dm = pal.detail;
-      for (i = 0; i < n; i++) if (dm[i]) mask[i] = 255;
-      ring = Core.dilateBox(mask, w, h, 3);
-      for (i = 0; i < n; i++) {
-        p = i * 4;
-        if (mask[i]) {
-          col = sw[pal.fine[i]].rgb;
-          out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2];
-        } else {
-          col = sw[labels[i]].rgb;
-          if (ring[i]) { edge = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2] > 110 ? 40 : 235; out[p] = edge; out[p + 1] = edge; out[p + 2] = edge; }
-          else { out[p] = col[0] * 0.55 + 230 * 0.45; out[p + 1] = col[1] * 0.55 + 230 * 0.45; out[p + 2] = col[2] * 0.55 + 230 * 0.45; }
-        }
-        out[p + 3] = 255;
-      }
-      return out;
-    }
-    var cur = step - 1;
+    var cur = step - 1, mask = new Uint8Array(n);
     for (i = 0; i < n; i++) if (labels[i] === cur) mask[i] = 255;
-    ring = Core.dilateBox(mask, w, h, 5);
-    col = sw[cur].rgb;
-    edge = 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2] > 110 ? 40 : 255;
+    var ring = Core.dilateBox(mask, w, h, 5), cc = sw[cur].rgb;
+    var lum = 0.299 * cc[0] + 0.587 * cc[1] + 0.114 * cc[2], edge = lum > 110 ? 40 : 255;
     for (i = 0; i < n; i++) {
-      p = i * 4;
+      p = i * 4; col = sw[labels[i]].rgb;
       if (mask[i]) { out[p] = col[0]; out[p + 1] = col[1]; out[p + 2] = col[2]; }
       else if (ring[i]) { out[p] = edge; out[p + 1] = edge; out[p + 2] = edge; }
-      else wash(out, p, sw[labels[i]].rgb, border[i]);
+      else {
+        var r = col[0] * 0.28 + 214 * 0.72, g = col[1] * 0.28 + 214 * 0.72, b = col[2] * 0.28 + 214 * 0.72;
+        if (border[i]) { r = r * 0.6 + 60; g = g * 0.6 + 60; b = b * 0.6 + 60; }
+        out[p] = r; out[p + 1] = g; out[p + 2] = b;
+      }
       out[p + 3] = 255;
     }
     return out;
   }
 
-  return { build: build, render: render, stepCount: stepCount, stepTitle: stepTitle, detailStep: detailStep };
+  return { build: build, render: render, stepCount: stepCount, stepTitle: stepTitle };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Core: Core, Contour: Contour, Lines: Lines, Faces: Faces, Pipeline: Pipeline, Colors: Colors };

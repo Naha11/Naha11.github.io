@@ -89,8 +89,8 @@ onmessage = function (e) {
     return;
   }
   try {
-    var pal = Colors.build(m.rgba, m.w, m.h, m.k, m.cdet, null, m.ref);
-    postMessage({ type: 'colors', id: m.id, pal: pal }, [pal.labels.buffer, pal.fine.buffer, pal.border.buffer].concat(pal.detail ? [pal.detail.buffer] : []));
+    var pal = Colors.build(m.rgba, m.w, m.h, m.k, null, m.ref);
+    postMessage({ type: 'colors', id: m.id, pal: pal }, [pal.labels.buffer, pal.border.buffer]);
   } catch (err) {
     postMessage({ type: 'error', kind: m.type, id: m.id, message: String((err && err.message) || err) });
   }

@@ -316,7 +316,7 @@
     var id = ++S.ids[kind], wk = worker(kind), copy = S.rgba.slice();
     S.busy[kind] = true;
     busy();
-    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, cdet: +$('cdet').value, ref: kind === 'colors' && S.split > 1 ? S.ref : null }, [copy.buffer]);
+    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, ref: kind === 'colors' && S.split > 1 ? S.ref : null }, [copy.buffer]);
   }
 
   function busy(text) {
@@ -368,13 +368,12 @@
     }
     data = Colors.render(S.pal, S.w, S.h, i);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
-    var det = i === Colors.detailStep(S.pal);
-    if (i === 0 || det) {
+    if (i === 0) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
       c2.textAlign = 'center';
       c2.textBaseline = 'middle';
-      (det ? S.pal.dnumbers : S.pal.numbers).forEach(function (nb) {
-        var px = Math.round(Math.min(14, Math.max(det ? 4 : 8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
+      S.pal.numbers.forEach(function (nb) {
+        var px = Math.round(Math.min(14, Math.max(8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
         c2.fillStyle = i === 0 ? '#5a5a5a' : 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 120 ? '#2a2a2a' : '#eeeeee';
         c2.font = '600 ' + px + 'px system-ui, sans-serif';
         c2.fillText(String(nb[2]), nb[0], nb[1] + 0.5);
@@ -773,8 +772,7 @@
   var timers = {};
   function later(kind) { clearTimeout(timers[kind]); timers[kind] = setTimeout(function () { run(kind); }, 350); }
   $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail3', this.value); later('contour'); };
-  $('k').oninput = function () { $('kV').textContent = this.value; store('k4', this.value); later('colors'); };
-  $('cdet').oninput = function () { $('cdetV').textContent = this.value; store('cdet', this.value); later('colors'); };
+  $('k').oninput = function () { $('kV').textContent = this.value; store('k1', this.value); later('colors'); };
   Array.prototype.forEach.call(document.querySelectorAll('#split button'), function (b) {
     b.onclick = function () {
       if (!S.src) { toast('Сначала выбери картинку'); return; }
@@ -882,7 +880,7 @@
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) $('iosHint').classList.remove('hidden');
   if (!APP && /Android/i.test(navigator.userAgent)) $('apk').classList.remove('hidden');
 
-  [['detail', 'detailV', 'detail3'], ['k', 'kV', 'k4'], ['cdet', 'cdetV', 'cdet'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
+  [['detail', 'detailV', 'detail3'], ['k', 'kV', 'k1'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
     var v = store(p[2]);
     if (v === null || v === undefined) return;
     $(p[0]).value = v;

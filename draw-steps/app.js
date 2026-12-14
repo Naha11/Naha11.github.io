@@ -134,9 +134,76 @@
     if (!file || !/^image\//.test(file.type || 'image/')) { toast('Нужна картинка JPG, PNG или WEBP'); return; }
     S.name = slug((file.name || 'картинка').replace(/\.[^.]+$/, '')) || 'картинка';
     var url = URL.createObjectURL(file), img = new Image();
-    img.onload = function () { URL.revokeObjectURL(url); setImage(img, img.naturalWidth, img.naturalHeight); };
+    img.onload = function () { URL.revokeObjectURL(url); setSource(img, img.naturalWidth, img.naturalHeight); };
     img.onerror = function () { URL.revokeObjectURL(url); toast('Не получилось открыть картинку, попробуй другую'); };
     img.src = url;
+  }
+
+  function setSource(img, iw, ih) {
+    S.src = img; S.srcW = iw; S.srcH = ih; S.base = S.name; S.split = 1; S.part = 0;
+    var k = Math.min(1, 320 / Math.max(iw, ih)), th = document.createElement('canvas');
+    th.width = Math.max(1, Math.round(iw * k)); th.height = Math.max(1, Math.round(ih * k));
+    th.getContext('2d').drawImage(img, 0, 0, th.width, th.height);
+    S.thumb = th.toDataURL('image/jpeg', 0.8);
+    var rk = Math.min(1, 600 / Math.max(iw, ih)), rc = document.createElement('canvas');
+    rc.width = Math.max(1, Math.round(iw * rk)); rc.height = Math.max(1, Math.round(ih * rk));
+    var r2 = rc.getContext('2d', { willReadFrequently: true });
+    r2.fillStyle = '#fff'; r2.fillRect(0, 0, rc.width, rc.height);
+    r2.imageSmoothingQuality = 'high';
+    r2.drawImage(img, 0, 0, rc.width, rc.height);
+    S.ref = { rgba: new Uint8Array(r2.getImageData(0, 0, rc.width, rc.height).data.buffer), w: rc.width, h: rc.height };
+    splitUi();
+    setImage(img, iw, ih);
+  }
+
+  function layout(n) {
+    if (n === 2) return S.srcW >= S.srcH ? [2, 1] : [1, 2];
+    if (n === 4) return [2, 2];
+    if (n === 9) return [3, 3];
+    return [1, 1];
+  }
+
+  function partName(i) {
+    var g = layout(S.split), c = i % g[0], r = Math.floor(i / g[0]);
+    var v = g[1] === 1 ? '' : g[1] === 2 ? ['верх', 'низ'][r] : ['верх', 'середина', 'низ'][r];
+    var h = g[0] === 1 ? '' : g[0] === 2 ? ['лево', 'право'][c] : ['лево', 'центр', 'право'][c];
+    return v && h ? v + '-' + h : v || h;
+  }
+
+  function showPart(i) {
+    if (!S.src) return;
+    var g = layout(S.split);
+    S.part = Math.max(0, Math.min(g[0] * g[1] - 1, i));
+    var c = S.part % g[0], r = Math.floor(S.part / g[0]);
+    var x0 = Math.round(c * S.srcW / g[0]), x1 = Math.round((c + 1) * S.srcW / g[0]);
+    var y0 = Math.round(r * S.srcH / g[1]), y1 = Math.round((r + 1) * S.srcH / g[1]);
+    S.name = S.split > 1 ? S.base + '_часть' + (S.part + 1) : S.base;
+    splitUi();
+    if (S.split === 1) { setImage(S.src, S.srcW, S.srcH); return; }
+    var cv = document.createElement('canvas');
+    cv.width = x1 - x0; cv.height = y1 - y0;
+    cv.getContext('2d').drawImage(S.src, x0, y0, cv.width, cv.height, 0, 0, cv.width, cv.height);
+    setImage(cv, cv.width, cv.height);
+  }
+
+  function splitUi() {
+    Array.prototype.forEach.call(document.querySelectorAll('#split button'), function (b) { b.classList.toggle('on', +b.dataset.n === S.split); });
+    var box = $('parts'), g = layout(S.split);
+    box.classList.toggle('hidden', S.split === 1 || !S.thumb);
+    if (S.split === 1 || !S.thumb) { box.innerHTML = ''; return; }
+    box.style.backgroundImage = 'url(' + S.thumb + ')';
+    box.style.aspectRatio = S.srcW + ' / ' + S.srcH;
+    box.style.width = 'min(100%, ' + Math.round(250 * S.srcW / S.srcH) + 'px)';
+    box.style.gridTemplateColumns = 'repeat(' + g[0] + ', 1fr)';
+    box.style.gridTemplateRows = 'repeat(' + g[1] + ', 1fr)';
+    box.innerHTML = '';
+    for (var i = 0; i < g[0] * g[1]; i++) {
+      var b = document.createElement('button');
+      b.textContent = i + 1;
+      b.dataset.i = i;
+      if (i === S.part) b.className = 'on';
+      box.appendChild(b);
+    }
   }
 
   function setImage(src, iw, ih) {
@@ -156,7 +223,7 @@
     c2.drawImage(cur, 0, 0, w, h);
     S.orig = cv; S.w = w; S.h = h; S.token++;
     S.rgba = new Uint8Array(c2.getImageData(0, 0, w, h).data.buffer);
-    S.contour = null; S.pal = null; S.palRaw = null; S.ai = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
+    S.contour = null; S.pal = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
     S.layer.width = 0;
     document.body.classList.add('loaded');
     if (innerWidth < 900) setSheet(true);
@@ -182,7 +249,7 @@
     var id = ++S.ids[kind], wk = worker(kind), copy = S.rgba.slice();
     S.busy[kind] = true;
     busy();
-    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, simplify: +$('simp').value, ai: kind === 'colors' ? S.ai : null }, [copy.buffer]);
+    wk.postMessage({ type: kind, id: id, token: S.token, rgba: copy, w: S.w, h: S.h, detail: +$('detail').value, k: +$('k').value, cdet: +$('cdet').value, ref: kind === 'colors' && S.split > 1 ? S.ref : null }, [copy.buffer]);
   }
 
   function busy(text) {
@@ -202,8 +269,8 @@
     if (kind === 'contour') {
       S.contour = { renders: m.renders, steps: m.steps, rw: m.rw, rh: m.rh };
       console.log('contour', m.ai ? 'ai' : 'plain', 'faces', m.faces, 'ms', m.ms);
-      if (S.colorsFor !== S.token) { S.colorsFor = S.token; S.ai = m.zones || null; run('colors'); }
-    } else { S.palRaw = m.pal; usePal(); }
+      if (S.colorsFor !== S.token) { S.colorsFor = S.token; run('colors'); }
+    } else { S.pal = m.pal; fillPalette(); }
     S.step[kind] = Math.min(S.step[kind], count(kind) - 1);
     if (kind === S.mode) refresh();
   }
@@ -232,32 +299,21 @@
       c2.drawImage(tmp, 0, 0, S.w, S.h);
       return cv;
     }
-    data = Colors.render(S.pal, S.w, S.h, i, S.rgba);
+    data = Colors.render(S.pal, S.w, S.h, i);
     c2.putImageData(new ImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, S.w * S.h * 4), S.w, S.h), 0, 0);
-    var zoned = !!S.pal.steps, last = count('colors') - 1;
-    if (i === 0 || (zoned && i < last)) {
+    var det = i === Colors.detailStep(S.pal);
+    if (i === 0 || det) {
       var f = Math.max(1, Math.max(S.w, S.h) / 1000);
       c2.textAlign = 'center';
       c2.textBaseline = 'middle';
-      S.pal.numbers.forEach(function (nb) {
-        if (i > 0 && nb[4] !== i) return;
-        var px = Math.round(Math.min(14, Math.max(zoned ? 3 : 8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
+      (det ? S.pal.dnumbers : S.pal.numbers).forEach(function (nb) {
+        var px = Math.round(Math.min(14, Math.max(det ? 4 : 8, nb[3] * 0.95)) * f), c = S.pal.swatches[nb[2] - 1].rgb;
         c2.fillStyle = i === 0 ? '#5a5a5a' : 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 120 ? '#2a2a2a' : '#eeeeee';
         c2.font = '600 ' + px + 'px system-ui, sans-serif';
         c2.fillText(String(nb[2]), nb[0], nb[1] + 0.5);
       });
     }
     return cv;
-  }
-
-  function usePal() {
-    var raw = S.palRaw, parts = S.order === 'parts' && raw && raw.steps;
-    S.pal = !raw ? null : parts || !raw.steps ? raw : Object.assign({}, raw, { steps: null, stepOf: null });
-    Array.prototype.forEach.call(document.querySelectorAll('#order button'), function (b) {
-      b.classList.toggle('on', b.dataset.order === (parts ? 'parts' : 'colors'));
-      b.disabled = b.dataset.order === 'parts' && !!raw && !raw.steps;
-    });
-    if (S.pal) fillPalette();
   }
 
   function fillPalette() {
@@ -268,10 +324,7 @@
       row.className = 'pal';
       row.innerHTML = '<span class="n">' + (i + 1) + '</span><i style="background:' + sw.hex + '"></i><div><b></b><span>' + sw.hex + ' · ' + sw.percent.toFixed(1) + '%</span></div>';
       row.querySelector('b').textContent = sw.name;
-      row.addEventListener('click', function () {
-        if (!S.pal.steps) { goto(i + 1); return; }
-        for (var q = 1; q < S.pal.steps.length - 1; q++) if (S.pal.steps[q].colors.indexOf(i) >= 0) { goto(q); return; }
-      });
+      row.addEventListener('click', function () { goto(i + 1); });
       box.appendChild(row);
     });
   }
@@ -296,7 +349,7 @@
       return;
     }
     var i = S.step[mode], t = titles(mode, i);
-    $('stepno').textContent = 'ШАГ ' + (i + 1) + ' ИЗ ' + n;
+    $('stepno').textContent = (S.split > 1 ? 'ЧАСТЬ ' + (S.part + 1) + '/' + S.split + ' · ' : '') + 'ШАГ ' + (i + 1) + ' ИЗ ' + n;
     $('title').textContent = t[0];
     $('hint').textContent = t[1];
     $('prev').disabled = $('miniPrev').disabled = i === 0;
@@ -309,8 +362,7 @@
       dot.dataset.i = d;
       dots.appendChild(dot);
     }
-    var zst = !contour && S.pal.steps && i > 0 && i < n - 1 ? S.pal.steps[i] : null;
-    var sw = !contour && !S.pal.steps && i > 0 && i < n - 1 ? S.pal.swatches[i - 1] : null;
+    var sw = !contour && i > 0 && i <= S.pal.swatches.length ? S.pal.swatches[i - 1] : null;
     $('chip').classList.toggle('hidden', !sw);
     if (sw) {
       $('chipColor').style.background = sw.hex;
@@ -318,13 +370,13 @@
       $('chipPct').textContent = sw.percent.toFixed(1) + '% рисунка';
     }
     Array.prototype.forEach.call(document.querySelectorAll('.pal'), function (row, idx) {
-      var on = zst ? zst.colors.indexOf(idx) >= 0 : !!sw && idx === i - 1;
+      var on = !!sw && idx === i - 1;
       row.classList.toggle('on', on);
-      if (on && (!zst || idx === zst.colors[0]) && !sheet.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
+      if (on && !sheet.classList.contains('collapsed')) row.scrollIntoView({ block: 'nearest' });
     });
     S.layer = renderStep(mode, i);
     S.layerOpaque = !contour;
-    var focus = contour ? S.contour.steps[i].focus : zst ? zst.focus : null;
+    var focus = contour ? S.contour.steps[i].focus : null;
     if (!S.camera && focus && (S.fitted || S.focused)) zoomTo(focus);
     else if (!S.camera && S.focused) fit();
     else draw();
@@ -614,19 +666,23 @@
   var timers = {};
   function later(kind) { clearTimeout(timers[kind]); timers[kind] = setTimeout(function () { run(kind); }, 350); }
   $('detail').oninput = function () { $('detailV').textContent = this.value; store('detail3', this.value); later('contour'); };
-  S.order = store('order') === 'parts' ? 'parts' : 'colors';
-  Array.prototype.forEach.call(document.querySelectorAll('#order button'), function (b) {
-    b.addEventListener('click', function () {
-      if (b.disabled || S.order === b.dataset.order) return;
-      S.order = b.dataset.order;
-      store('order', S.order);
-      usePal();
-      if (S.pal) { S.step.colors = 0; refresh(); }
-    });
+  $('k').oninput = function () { $('kV').textContent = this.value; store('k4', this.value); later('colors'); };
+  $('cdet').oninput = function () { $('cdetV').textContent = this.value; store('cdet', this.value); later('colors'); };
+  Array.prototype.forEach.call(document.querySelectorAll('#split button'), function (b) {
+    b.onclick = function () {
+      if (!S.src) { toast('Сначала выбери картинку'); return; }
+      if (+b.dataset.n === S.split) return;
+      S.split = +b.dataset.n;
+      showPart(0);
+      if (S.split > 1) toast('Раздели холст на ' + S.split + (S.split === 9 ? ' равных частей' : ' равные части') + '. Сейчас часть 1: ' + partName(0), 3500);
+    };
   });
-  usePal();
-  $('k').oninput = function () { $('kV').textContent = this.value; store('k2', this.value); later('colors'); };
-  $('simp').oninput = function () { $('simpV').textContent = this.value; store('simp', this.value); later('colors'); };
+  $('parts').onclick = function (e) {
+    var i = e.target.dataset.i;
+    if (i === undefined || +i === S.part) return;
+    showPart(+i);
+    toast('Часть ' + (+i + 1) + ': ' + partName(+i), 1800);
+  };
   $('under').oninput = function () { S.under = this.value / 100; $('underV').textContent = this.value + '%'; draw(); };
   $('grid').onchange = function () { S.grid = this.checked; draw(); };
   $('cell').oninput = function () { S.cell = +this.value; $('cellV').textContent = this.value; store('cell', this.value); draw(); };
@@ -688,7 +744,7 @@
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone) $('iosHint').classList.remove('hidden');
   if (!APP && /Android/i.test(navigator.userAgent)) $('apk').classList.remove('hidden');
 
-  [['detail', 'detailV', 'detail3'], ['k', 'kV', 'k2'], ['simp', 'simpV', 'simp'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
+  [['detail', 'detailV', 'detail3'], ['k', 'kV', 'k4'], ['cdet', 'cdetV', 'cdet'], ['cell', 'cellV', 'cell'], ['camAlpha', null, 'camAlpha']].forEach(function (p) {
     var v = store(p[2]);
     if (v === null || v === undefined) return;
     $(p[0]).value = v;
@@ -724,6 +780,6 @@
       .then(function (b) { readFile(new File([b], 'картинка', { type: b.type || 'image/jpeg' })); })
       .catch(function () { toast('Не получилось открыть картинку'); });
   }
-  window.DrawSteps = { S: S, setImage: setImage, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed, back: back, openShared: openShared, setClean: setClean };
+  window.DrawSteps = { S: S, setImage: setImage, showPart: showPart, goto: goto, setMode: setMode, fit: fit, startCamera: startCamera, stopCamera: stopCamera, composed: composed, back: back, openShared: openShared, setClean: setClean };
   resize();
 })();

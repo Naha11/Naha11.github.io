@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var stage = $('stage'), ctx = stage.getContext('2d'), video = $('cam'), sheet = $('sheet');
+  var stage = $('stage'), ctx = stage.getContext('2d'), video = $('cam'), sheet = $('sheet'), warp = $('warp'), wctx = warp.getContext('2d');
   var MAX = 1600;
   var APP = window.AndroidApp || null;
   var S = {
@@ -91,31 +91,98 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, stage.width, stage.height);
     if (!S.camera) { ctx.fillStyle = '#101114'; ctx.fillRect(0, 0, stage.width, stage.height); }
+    var pinned = !!(S.w && S.camera && S.quad);
+    warp.style.display = pinned ? 'block' : 'none';
     if (!S.w) return;
+    if (pinned) { paintWarp(); if (S.pin) handles(dpr); return; }
     var v = S.view, c = Math.cos(v.r) * v.s * dpr, s = Math.sin(v.r) * v.s * dpr;
     ctx.setTransform(c, s, -s, c, v.x * dpr, v.y * dpr);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    content(ctx, v.s * dpr);
+  }
+
+  function content(c, scale) {
     if (S.comparing) {
-      ctx.globalAlpha = S.camera ? S.camAlpha : 1;
-      ctx.drawImage(S.orig, 0, 0);
-      ctx.globalAlpha = 1;
-      drawGrid(v.s * dpr);
+      c.globalAlpha = S.camera ? S.camAlpha : 1;
+      c.drawImage(S.orig, 0, 0);
+      c.globalAlpha = 1;
+      drawGrid(c, scale);
       return;
     }
     var la = S.camera ? S.camAlpha : 1;
-    if (!S.camera) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S.w, S.h); }
+    if (!S.camera) { c.fillStyle = '#fff'; c.fillRect(0, 0, S.w, S.h); }
     if (S.under > 0) {
-      ctx.globalAlpha = S.layerOpaque ? (S.camera ? S.camAlpha : 1) : S.under * (S.camera ? S.camAlpha : 1);
-      ctx.drawImage(S.orig, 0, 0);
+      c.globalAlpha = S.layerOpaque ? (S.camera ? S.camAlpha : 1) : S.under * (S.camera ? S.camAlpha : 1);
+      c.drawImage(S.orig, 0, 0);
     }
-    ctx.globalAlpha = S.layerOpaque && S.under > 0 ? la * (1 - S.under) : la;
-    if (S.layer.width) ctx.drawImage(S.layer, 0, 0);
-    ctx.globalAlpha = 1;
-    drawGrid(v.s * dpr);
+    c.globalAlpha = S.layerOpaque && S.under > 0 ? la * (1 - S.under) : la;
+    if (S.layer.width) c.drawImage(S.layer, 0, 0);
+    c.globalAlpha = 1;
+    drawGrid(c, scale);
   }
 
-  function drawGrid(scale) {
+  function paintWarp() {
+    if (warp.width !== S.w || warp.height !== S.h) {
+      warp.width = S.w; warp.height = S.h;
+      warp.style.width = S.w + 'px'; warp.style.height = S.h + 'px';
+    }
+    var q = S.quad;
+    wctx.setTransform(1, 0, 0, 1, 0, 0);
+    wctx.clearRect(0, 0, S.w, S.h);
+    content(wctx, Math.max(0.05, Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) / S.w));
+    warp.style.transform = homography(S.w, S.h, q);
+  }
+
+  function homography(w, h, q) {
+    var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
+    var sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3, g = 0, k = 0;
+    if (Math.abs(sx) > 1e-9 || Math.abs(sy) > 1e-9) {
+      var dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, det = dx1 * dy2 - dx2 * dy1;
+      if (Math.abs(det) > 1e-9) { g = (sx * dy2 - dx2 * sy) / det; k = (dx1 * sy - sx * dy1) / det; }
+    }
+    var a = (x1 - x0 + g * x1) / w, b = (x3 - x0 + k * x3) / h, d = (y1 - y0 + g * y1) / w, e = (y3 - y0 + k * y3) / h;
+    return 'matrix3d(' + [a, d, 0, g / w, b, e, 0, k / h, 0, 0, 1, 0, x0, y0, 0, 1].join(',') + ')';
+  }
+
+  function handles(dpr) {
+    var q = S.quad;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.beginPath();
+    q.forEach(function (p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+    ctx.closePath();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    q.forEach(function (p) {
+      ctx.beginPath(); ctx.arc(p[0], p[1], 16, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fill();
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(p[0], p[1], 2.5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+    });
+  }
+
+  function startQuad() {
+    var v = S.view, c = Math.cos(v.r) * v.s, s = Math.sin(v.r) * v.s;
+    if (!S.fitted) return [[0, 0], [S.w, 0], [S.w, S.h], [0, S.h]].map(function (p) { return [v.x + p[0] * c - p[1] * s, v.y + p[0] * s + p[1] * c]; });
+    var top = $('camtop').getBoundingClientRect().bottom + 24, bottom = sheet.getBoundingClientRect().top - 24;
+    if (!(bottom - top > 120)) { top = 40; bottom = innerHeight - 40; }
+    var aw = innerWidth - 56, ah = bottom - top, k = Math.min(aw / S.w, ah / S.h), w = S.w * k, h = S.h * k;
+    var x = (innerWidth - w) / 2, y = top + (ah - h) / 2;
+    return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  }
+
+  function moveQuad(o, g) {
+    var k = g.n === 2 ? g.d / o.d : 1, r = g.n === 2 ? g.a - o.a : 0, cs = Math.cos(r), sn = Math.sin(r);
+    S.quad = S.quad.map(function (p) {
+      var dx = p[0] - o.cx, dy = p[1] - o.cy;
+      return [g.cx + k * (dx * cs - dy * sn), g.cy + k * (dx * sn + dy * cs)];
+    });
+  }
+
+  function pinUi() { $('camPin').classList.toggle('on', !!S.pin); }
+
+  function drawGrid(ctx, scale) {
     if (!S.grid) return;
     var c = Math.max(4, S.cell);
     for (var pass = 0; pass < 2; pass++) {
@@ -221,7 +288,7 @@
     c2.fillStyle = '#fff'; c2.fillRect(0, 0, w, h);
     c2.imageSmoothingQuality = 'high';
     c2.drawImage(cur, 0, 0, w, h);
-    S.orig = cv; S.w = w; S.h = h; S.token++;
+    S.orig = cv; S.w = w; S.h = h; S.token++; S.quad = null; S.pin = false; pinUi();
     S.rgba = new Uint8Array(c2.getImageData(0, 0, w, h).data.buffer);
     S.contour = null; S.pal = null; S.colorsFor = -1; S.step = { contour: 0, colors: 0 };
     S.layer.width = 0;
@@ -404,10 +471,7 @@
     c2.globalAlpha = opaque && S.under > 0 ? 1 - S.under : 1;
     c2.drawImage(layer, 0, 0);
     c2.globalAlpha = 1;
-    if (S.grid) {
-      var save = ctx;
-      ctx = c2; drawGrid(1); ctx = save;
-    }
+    drawGrid(c2, 1);
     return cv;
   }
 
@@ -527,9 +591,9 @@
         setSheet(true);
         fit();
         keepAwake();
-        var track = stream.getVideoTracks()[0], caps = track && track.getCapabilities ? track.getCapabilities() : {};
-        $('camTorch').classList.toggle('hidden', !caps.torch);
-        if (store('camtip') !== '1') $('camtip').classList.remove('hidden');
+        torchUi();
+        backCams().then(function (c) { S.cams = c; $('camSwitch').classList.toggle('hidden', c.length < 2); });
+        if (store('camtip2') !== '1') $('camtip').classList.remove('hidden');
       })
       .catch(function (e) {
         var denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
@@ -537,8 +601,29 @@
       });
   }
 
+  function torchUi() {
+    var track = S.stream && S.stream.getVideoTracks()[0], caps = track && track.getCapabilities ? track.getCapabilities() : {};
+    S.torch = false;
+    $('camTorch').classList.remove('on');
+    $('camTorch').classList.toggle('hidden', !caps.torch);
+  }
+
+  function backCams() {
+    if (!navigator.mediaDevices.enumerateDevices) return Promise.resolve([]);
+    return navigator.mediaDevices.enumerateDevices().then(function (list) {
+      return list.filter(function (d) { return d.kind === 'videoinput' && !/front|user|передн|фронт/i.test(d.label || ''); });
+    }).catch(function () { return []; });
+  }
+
   function openStream() {
-    return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    var id = store('camId'), size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+    var back = Object.assign({ facingMode: { ideal: 'environment' } }, size);
+    return navigator.mediaDevices.getUserMedia({ video: id ? Object.assign({ deviceId: { exact: id } }, size) : back, audio: false })
+      .catch(function (e) {
+        if (!id) throw e;
+        store('camId', '');
+        return navigator.mediaDevices.getUserMedia({ video: back, audio: false });
+      })
       .then(function (stream) {
         S.stream = stream;
         video.srcObject = stream;
@@ -557,6 +642,8 @@
     closeStream();
     if (APP) APP.camera(false);
     S.camera = false;
+    S.pin = false;
+    pinUi();
     S.torch = false;
     $('camTorch').classList.remove('on');
     document.body.classList.remove('camera');
@@ -596,9 +683,17 @@
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     gesture = snapshot();
+    S.drag = -1;
+    if (pointers.size === 1 && S.camera && S.quad && S.pin) {
+      var best = 70;
+      S.quad.forEach(function (p, i) { var d = Math.hypot(p[0] - e.clientX, p[1] - e.clientY); if (d < best) { best = d; S.drag = i; } });
+    }
     if (pointers.size === 1) {
       var now = Date.now();
-      if (now - lastTap < 300 && !S.locked) fit();
+      if (now - lastTap < 300 && !S.locked && !S.pin) {
+        if (S.quad) { S.quad = null; toast('Углы сброшены', 1500); }
+        fit();
+      }
       lastTap = now;
     }
   });
@@ -607,7 +702,14 @@
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (S.locked || !gesture) return;
     var g = snapshot();
-    if (g.n !== gesture.n) { gesture = g; return; }
+    if (g.n !== gesture.n) { gesture = g; S.drag = -1; return; }
+    if (S.camera && S.quad) {
+      if (g.n === 1 && S.drag >= 0) { var p = S.quad[S.drag]; p[0] += g.cx - gesture.cx; p[1] += g.cy - gesture.cy; }
+      else moveQuad(gesture, g);
+      gesture = g;
+      draw();
+      return;
+    }
     var v = S.view, anchor = toImage(gesture.cx, gesture.cy, v);
     if (g.n === 2) {
       v.s = Math.max(0.03, Math.min(40, v.s * g.d / gesture.d));
@@ -628,6 +730,11 @@
   stage.addEventListener('wheel', function (e) {
     e.preventDefault();
     if (!S.w || S.locked) return;
+    if (S.camera && S.quad) {
+      moveQuad({ cx: e.clientX, cy: e.clientY, d: 1, a: 0, n: 2 }, { cx: e.clientX, cy: e.clientY, d: Math.pow(1.0015, -e.deltaY), a: 0, n: 2 });
+      draw();
+      return;
+    }
     var v = S.view, anchor = toImage(e.clientX, e.clientY, v);
     v.s = Math.max(0.03, Math.min(40, v.s * Math.pow(1.0015, -e.deltaY)));
     place(anchor.x, anchor.y, e.clientX, e.clientY);
@@ -701,7 +808,38 @@
   $('camera').onclick = startCamera;
   $('camExit').onclick = stopCamera;
   $('camAlpha').oninput = function () { S.camAlpha = this.value / 100; store('camAlpha', this.value); draw(); };
-  $('camLock').onclick = function () { S.locked = !S.locked; lockUi(); toast(S.locked ? 'Рисунок закреплён' : 'Рисунок можно двигать', 1500); };
+  $('camLock').onclick = function () {
+    S.locked = !S.locked;
+    if (S.locked && S.pin) { S.pin = false; pinUi(); draw(); }
+    lockUi();
+    toast(S.locked ? 'Рисунок закреплён' : 'Рисунок можно двигать', 1500);
+  };
+  $('camPin').onclick = function () {
+    if (!S.w) return;
+    if (S.pin) {
+      S.pin = false;
+      toast('Рисунок растянут по углам холста. Двойное касание сбросит углы', 3000);
+    } else {
+      if (!S.quad) S.quad = startQuad();
+      S.pin = true;
+      S.locked = false;
+      lockUi();
+      toast('Перетащи 4 круга на 4 угла холста. Потом нажми эту кнопку ещё раз', 4000);
+    }
+    pinUi();
+    draw();
+  };
+  $('camSwitch').onclick = function () {
+    var cams = S.cams || [];
+    if (cams.length < 2) return;
+    var track = S.stream && S.stream.getVideoTracks()[0], cur = track && track.getSettings ? track.getSettings().deviceId : null, i = 0;
+    cams.forEach(function (c, j) { if (c.deviceId === cur) i = j; });
+    var j = (i + 1) % cams.length;
+    store('camId', cams[j].deviceId);
+    closeStream();
+    openStream().then(function () { torchUi(); toast('Камера ' + (j + 1) + ' из ' + cams.length, 1500); })
+      .catch(function () { store('camId', ''); toast('Эта камера не включилась'); openStream().then(torchUi).catch(function () {}); });
+  };
   $('camTorch').onclick = function () {
     var track = S.stream && S.stream.getVideoTracks()[0];
     if (!track) return;
@@ -709,7 +847,7 @@
     track.applyConstraints({ advanced: [{ torch: S.torch }] }).catch(function () { S.torch = false; });
     this.classList.toggle('on', S.torch);
   };
-  $('camtipOk').onclick = function () { $('camtip').classList.add('hidden'); store('camtip', '1'); };
+  $('camtipOk').onclick = function () { $('camtip').classList.add('hidden'); store('camtip2', '1'); };
 
   document.addEventListener('visibilitychange', function () {
     if (!S.camera) return;

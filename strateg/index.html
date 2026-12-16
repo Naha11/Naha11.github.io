@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Стратег — советник для Civilization VI</title>
+  <meta name="description" content="Мод для Civilization VI: показывает, где ставить города, кампусы и театральные площади на много ходов вперёд, что строить, куда вести юнитов и когда воевать. Без интернета и API." />
+  <meta name="theme-color" content="#16120d" />
+  <script>try{var t=localStorage.getItem("naha_theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <meta property="og:title" content="Стратег — советник для Civilization VI" />
+  <meta property="og:description" content="Планирует районы, города, производство и войну на много ходов вперёд. Без интернета и API." />
+  <meta property="og:image" content="https://naha11.github.io/strateg/map.jpg" />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap&subset=cyrillic" rel="stylesheet" />
+  <link rel="stylesheet" href="../style.css?v=10" />
+  <style>
+    body { user-select: text; -webkit-user-select: text; }
+    .s-top { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; }
+    .s-top a { color: var(--muted); }
+    .s-top a:hover { color: var(--accent); }
+    .s-hero { padding: clamp(28px, 6vw, 72px) 0 32px; display: grid; gap: 20px; max-width: 760px; }
+    .s-hero h1 { font: 600 clamp(48px, 9vw, 104px)/.95 var(--f-display); letter-spacing: -.02em; }
+    .s-hero p { font-size: clamp(18px, 2vw, 21px); color: var(--muted); max-width: 56ch; }
+    .s-act { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; }
+    .s-get { display: inline-block; background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 14px 24px; border-radius: var(--r-sm); }
+    .s-get:hover { filter: brightness(1.08); }
+    .s-act small { color: var(--faint); font: 400 14px/1.4 var(--f-mono); }
+    .s-map { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+    .s-map img { width: 100%; height: auto; }
+    .s-sec { padding: clamp(48px, 8vw, 96px) 0 0; }
+    .s-sec h2 { font: 600 clamp(32px, 4.5vw, 52px)/1.05 var(--f-display); margin-bottom: 28px; }
+    .s-row { display: grid; grid-template-columns: minmax(0, 384px) minmax(0, 1fr); gap: clamp(24px, 5vw, 72px); align-items: start; padding: 32px 0; border-top: 1px solid var(--line); }
+    .s-row img { border-radius: var(--r-sm); border: 1px solid var(--line); height: auto; }
+    .s-row h3 { font: 600 clamp(24px, 3vw, 34px)/1.15 var(--f-display); margin-bottom: 12px; }
+    .s-row p { color: var(--muted); max-width: 58ch; }
+    .s-row p + p { margin-top: 12px; }
+    .s-steps { counter-reset: s; display: grid; gap: 14px; max-width: 70ch; }
+    .s-steps li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; }
+    .s-steps li::before { content: counter(s); color: var(--accent); font: 500 17px/1.6 var(--f-mono); }
+    .s-steps code { font: 400 15px/1.5 var(--f-mono); color: var(--text); background: var(--surface); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+    .s-note { margin-top: 24px; color: var(--muted); max-width: 70ch; }
+    .s-foot { padding: 72px 0 40px; color: var(--faint); font-size: 15px; }
+    @media (max-width: 760px) { .s-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="s-top"><a href="../">← naha</a><a href="https://t.me/akhnnoname" target="_blank" rel="noopener">Telegram</a></header>
+    <main>
+      <section class="s-hero">
+        <h1>Стратег</h1>
+        <p>Советник для Civilization VI прямо в игре. Выбираешь победу, а он говорит, куда ставить города и районы на много ходов вперёд, что строить и кого вести в бой.</p>
+        <div class="s-act"><a class="s-get" href="Strateg.zip" download>Скачать мод</a><small>Gathering Storm · Windows · русский</small></div>
+      </section>
+      <div class="s-map"><img src="map.jpg" width="1280" height="720" alt="Карта Civilization VI с отметками будущих районов и панелью советника" /></div>
+
+      <section class="s-sec">
+        <h2>Что внутри</h2>
+        <div class="s-row">
+          <img src="districts.jpg" width="380" height="684" loading="lazy" alt="Вкладка «Районы»: план кампусов и театральных площадей с бонусами соседства" />
+          <div><h3>Районы наперёд</h3><p>Для каждого города подобраны лучшие клетки под кампус, театральную площадь, промзону и остальное. Видно ход, бонус соседства и что его даёт: горы, рудники, соседний район.</p><p>Те же отметки стоят на карте, и видно, какую клетку не стоит занимать фермой.</p></div>
+        </div>
+        <div class="s-row">
+          <img src="turn.jpg" width="380" height="684" loading="lazy" alt="Вкладка «Ход»: список действий на этот ход" />
+          <div><h3>Список дел на ход</h3><p>Поселенцы, строители, бой, повышения, послы, политики, покупки. Нажал на строку — камера едет к месту, нажал на кнопку — приказ выполнен.</p></div>
+        </div>
+        <div class="s-row">
+          <img src="goal.jpg" width="380" height="524" loading="lazy" alt="Вкладка «Цель»: выбор победы и веса" />
+          <div><h3>Любое сочетание целей</h3><p>Наука, культура, религия, дипломатия или война, плюс вторая цель и семь ползунков. Меняешь вес — весь план пересчитывается меньше чем за секунду.</p></div>
+        </div>
+      </section>
+
+      <section class="s-sec">
+        <h2>Установка</h2>
+        <ol class="s-steps">
+          <li><span>Распакуй архив в <code>Документы\My Games\Sid Meier's Civilization VI\Mods</code></span></li>
+          <li><span>В главном меню открой «Дополнительный контент» → «Модификации» и включи «Стратег».</span></li>
+          <li><span>В партии нажми кнопку «С» наверху или клавишу Ё.</span></li>
+        </ol>
+        <p class="s-note">Мод меняет только интерфейс: работает в уже начатой партии и показывает лишь то, что игрок и так видит. Правила читает из самой игры, поэтому учитывает BBG и другие моды на баланс.</p>
+      </section>
+    </main>
+    <footer class="s-foot">Неофициальный мод. Civilization VI принадлежит Firaxis Games и 2K.</footer>
+  </div>
+</body>
+</html>

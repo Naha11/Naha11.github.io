@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Улучшенный BBG: равные старты в Civilization VI</title>
+  <meta name="description" content="Мод для Civilization VI: при создании карты делит землю поровну, у каждого игрока столько же мест под города, свои лошади, железо и роскошь, а в первые эпохи города не уходят к соседям из-за лояльности." />
+  <meta name="theme-color" content="#16120d" />
+  <script>try{var t=localStorage.getItem("naha_theme");if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <meta property="og:title" content="Улучшенный BBG: равные старты в Civilization VI" />
+  <meta property="og:description" content="Поровну земли и ресурсов каждому игроку и защита городов от переманивания." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap&subset=cyrillic" rel="stylesheet" />
+  <link rel="stylesheet" href="../style.css?v=10" />
+  <style>
+    body { user-select: text; -webkit-user-select: text; }
+    .s-top { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; }
+    .s-top a { color: var(--muted); }
+    .s-top a:hover { color: var(--accent); }
+    .s-hero { padding: clamp(28px, 6vw, 72px) 0 32px; display: grid; gap: 20px; max-width: 760px; }
+    .s-hero h1 { font: 600 clamp(48px, 9vw, 104px)/.95 var(--f-display); letter-spacing: -.02em; }
+    .s-hero p { font-size: clamp(18px, 2vw, 21px); color: var(--muted); max-width: 56ch; }
+    .s-act { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; }
+    .s-get { display: inline-block; background: var(--accent); color: var(--accent-ink); font-weight: 600; padding: 14px 24px; border-radius: var(--r-sm); }
+    .s-get:hover { filter: brightness(1.08); }
+    .s-act small { color: var(--faint); font: 400 14px/1.4 var(--f-mono); }
+    .s-map { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+    .s-map img { width: 100%; height: auto; }
+    .s-sec { padding: clamp(48px, 8vw, 96px) 0 0; }
+    .s-sec h2 { font: 600 clamp(32px, 4.5vw, 52px)/1.05 var(--f-display); margin-bottom: 28px; }
+    .s-row { display: grid; grid-template-columns: minmax(0, 384px) minmax(0, 1fr); gap: clamp(24px, 5vw, 72px); align-items: start; padding: 32px 0; border-top: 1px solid var(--line); }
+    .s-row img { border-radius: var(--r-sm); border: 1px solid var(--line); height: auto; }
+    .s-row h3 { font: 600 clamp(24px, 3vw, 34px)/1.15 var(--f-display); margin-bottom: 12px; }
+    .s-row p { color: var(--muted); max-width: 58ch; }
+    .s-row p + p { margin-top: 12px; }
+    .s-steps { counter-reset: s; display: grid; gap: 14px; max-width: 70ch; }
+    .s-steps li { counter-increment: s; display: grid; grid-template-columns: 34px 1fr; }
+    .s-steps li::before { content: counter(s); color: var(--accent); font: 500 17px/1.6 var(--f-mono); }
+    .s-steps code { font: 400 15px/1.5 var(--f-mono); color: var(--text); background: var(--surface); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+    .s-p { color: var(--muted); max-width: 70ch; }
+    .s-p + .s-p { margin-top: 12px; }
+    .s-note { margin-top: 24px; color: var(--muted); max-width: 70ch; }
+    .s-foot { padding: 72px 0 40px; color: var(--faint); font-size: 15px; }
+    .r-two { grid-template-columns: 1fr 1fr; }
+    .r-cmp { position: relative; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: #263e58; --x: 50%; }
+    .r-cmp img { display: block; width: 100%; height: auto; }
+    .r-cmp img + img { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--x)); }
+    .r-cmp i { position: absolute; inset: 0 auto 0 var(--x); width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+    .r-cmp i::after { content: ""; position: absolute; top: 50%; left: 50%; width: 36px; height: 36px; margin: -18px; border-radius: 50%; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+    .r-cmp input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+    .r-cmp:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .r-cmp b { position: absolute; bottom: 12px; padding: 4px 10px; border-radius: 6px; background: rgba(16,24,34,.78); color: #fff; font: 500 14px/1.4 var(--f-mono); pointer-events: none; }
+    .r-cmp b:nth-of-type(1) { left: 12px; } .r-cmp b:nth-of-type(2) { right: 12px; }
+    .r-key { margin-top: 14px; color: var(--muted); max-width: 80ch; }
+    .r-fig { margin: 8px 0 0; } .r-fig img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--r); } .r-fig figcaption { margin-top: 12px; color: var(--muted); }
+    .r-tab { width: 100%; max-width: 760px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    .r-tab th, .r-tab td { padding: 12px 16px 12px 0; text-align: left; border-top: 1px solid var(--line); }
+    .r-tab th { color: var(--muted); font-weight: 500; }
+    .r-tab td:last-child { color: var(--accent); font-weight: 600; }
+    @media (max-width: 760px) { .s-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="s-top"><a href="../">← naha</a><a href="https://t.me/akhnnoname" target="_blank" rel="noopener">Telegram</a></header>
+    <main>
+      <section class="s-hero">
+        <h1>Равные старты</h1>
+        <p>Дополнение к BBG для Civilization VI. Бывает, что одному досталось место на десять городов, а другому на четыре, и половину из них потом переманил сосед. Этот мод считает места под города ещё при создании карты и делит землю поровну.</p>
+        <div class="s-act"><a class="s-get" href="Rovno.zip" download>Скачать мод</a><small>Gathering Storm, Windows, русский, английский и китайский</small></div>
+      </section>
+
+      <section>
+        <div class="r-cmp"><img src="before.webp" width="1227" height="656" alt="Карта до выравнивания: у оранжевого игрока четыре места под города, у синего и фиолетового по восемь и девять" /><img src="after.webp" width="1227" height="656" alt="Та же карта после выравнивания: у каждого игрока по восемь или девять мест" /><i></i><b>было</b><b>стало</b><input type="range" min="0" max="100" value="50" aria-label="Сравнить карту до и после" oninput="this.parentNode.style.setProperty('--x', this.value + '%')" /></div>
+        <p class="r-key">Одна и та же Пангея на шестерых, двигай ползунок. Цветом показана доля каждого игрока, большие кружки это столицы, маленькие места под города, квадраты города-государства. У оранжевого было четыре места, у жёлтого пять, стало по восемь или девять у каждого.</p>
+      </section>
+
+      <section class="s-sec">
+        <h2>Земля</h2>
+        <div class="s-row r-two">
+          <div><h3>Сколько городов поместится</h3>
+            <p>Мод смотрит на карту как игрок. Место годится под город, если рядом есть еда и производство, а не тундра, снег или голая пустыня. Потом считает, до каких мест каждый дойдёт раньше соседей и сколько городов туда встанет.</p>
+            <p>По умолчанию цель девять городов на игрока, её можно поменять от пяти до четырнадцати. Если карта тесная, земля делится поровну между всеми.</p></div>
+          <div><h3>Чем выравнивает</h3>
+            <p>Сначала двигает старты и отодвигает города-государства, которые заняли чужую землю. Если этого мало, превращает тундру, снег и пустыню у обделённых в луга и равнины, местами срезает горы, добавляет озеро или немного суши на мелководье.</p>
+            <p>Горные цепи, моря и общий вид карты остаются прежними. Каждая столица стоит у пресной воды или на берегу.</p></div>
+        </div>
+      </section>
+
+      <section class="s-sec">
+        <h2>Ресурсы</h2>
+        <div class="s-row">
+          <img src="hall.webp" width="572" height="713" loading="lazy" alt="Окно «Равные старты»: места под города, ближайший игрок, роскошь, лошади и железо, защита лояльности" />
+          <div><h3>Поровну для всех</h3>
+            <p>У каждого рядом со столицей есть лошади и железо, а в его земле остальные стратегические ресурсы. Не меньше трёх видов роскоши лежат недалеко от столицы. Клетки вокруг неё дают похожий доход, так что никто не начинает среди голых равнин.</p>
+            <p>На первом ходу открывается окно: сколько мест досталось тебе и остальным, далеко ли ближайший игрок, какие ресурсы рядом. Кнопка «Показать места» подсвечивает твои места прямо на карте, но только на открытых клетках.</p></div>
+        </div>
+        <figure class="r-fig"><img src="marks.webp" width="1402" height="766" loading="lazy" alt="Карта Civilization VI со звёздами на местах под города вокруг столицы" /><figcaption>Звёзды отмечают места под города. Для снимка земля вокруг столицы открыта заранее.</figcaption></figure>
+      </section>
+
+      <section class="s-sec">
+        <h2>Лояльность</h2>
+        <div class="s-row r-two">
+          <div><h3>Города не переманить</h3>
+            <p>До конца Средних веков города, которые основал сам игрок, не уходят к соседям из-за лояльности. Потом две эпохи защита слабеет, и дальше всё идёт по обычным правилам. Эпоху можно выбрать или выключить защиту совсем.</p>
+            <p>Захваченные города не защищены: завоевал, удерживай сам.</p></div>
+          <div><h3>У кого меньше места</h3>
+            <p>На некоторых картах поделить поровну не выходит. Тогда тот, кому досталось меньше, сохраняет часть защиты до конца партии. Чем больше не хватило мест, тем она сильнее.</p></div>
+        </div>
+      </section>
+
+      <section class="s-sec">
+        <h2>Проверка</h2>
+        <p class="s-p" style="margin-bottom: 24px">Прогнал мод на двадцати пяти картах. Без него у самого обделённого игрока было в среднем 5,9 места под города, с модом стало 8,6.</p>
+        <table class="r-tab"><thead><tr><th>Карта</th><th>Игроков</th><th>Мест без мода</th><th>Мест с модом</th></tr></thead><tbody>
+          <tr><td>Пангея</td><td>8</td><td>от 3 до 12</td><td>от 7 до 12</td></tr>
+          <tr><td>Семь морей</td><td>8</td><td>от 4 до 20</td><td>от 8 до 14</td></tr>
+          <tr><td>Архипелаги</td><td>6</td><td>от 3 до 12</td><td>от 9 до 10</td></tr>
+          <tr><td>Континенты</td><td>8</td><td>от 4 до 12</td><td>от 7 до 11</td></tr>
+          <tr><td>Фрактал</td><td>8</td><td>от 5 до 11</td><td>от 7 до 10</td></tr>
+          <tr><td>Малые континенты</td><td>8</td><td>от 4 до 8</td><td>от 8 до 9</td></tr>
+          <tr><td>Нагорье</td><td>8</td><td>от 6 до 15</td><td>от 9 до 15</td></tr>
+          <tr><td>Озера</td><td>8</td><td>от 8 до 15</td><td>от 10 до 14</td></tr>
+          <tr><td>Внутреннее море</td><td>6</td><td>от 7 до 14</td><td>от 9 до 14</td></tr>
+          <tr><td>Терра</td><td>6</td><td>от 5 до 9</td><td>от 9 до 11</td></tr>
+        </tbody></table>
+        <p class="s-note">В игре карты совпали с расчётом клетка в клетку. Автопартия на сто ходов прошла без ошибок мода, и ни один город не ушёл к соседям.</p>
+      </section>
+
+      <section class="s-sec">
+        <h2>Вместе с BBG</h2>
+        <p class="s-p">Мод не трогает правила BBG и сделан для игры вместе с ним, проверен с версией 7.5.1. С BBS и BBM тоже работает: сначала они расставляют старты по-своему, потом этот мод выравнивает землю. Без BBG он тоже запускается. Авторы BBG к нему отношения не имеют.</p>
+      </section>
+
+      <section class="s-sec">
+        <h2>Установка</h2>
+        <ol class="s-steps">
+          <li><span>Распакуй архив в <code>Документы\My Games\Sid Meier's Civilization VI\Mods</code></span></li>
+          <li><span>В главном меню открой «Дополнительный контент», потом «Модификации» и включи «Улучшенный BBG: равные старты».</span></li>
+          <li><span>Начни новую партию на любой обычной карте. В расширенных настройках пять пунктов, все начинаются со слов «Равные старты».</span></li>
+        </ol>
+        <p class="s-note">В сетевой партии мод нужен всем игрокам. На картах с настоящими стартами и в сценариях землю он не меняет.</p>
+      </section>
+    </main>
+    <footer class="s-foot">Неофициальный мод. Civilization VI принадлежит Firaxis Games и 2K.</footer>
+  </div>
+</body>
+</html>
